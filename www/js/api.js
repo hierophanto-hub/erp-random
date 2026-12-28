@@ -11,9 +11,32 @@
       } catch (e) { return fallback; }
     },
     set(key, value) {
-      try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* almacenamiento lleno o bloqueado */ }
+      let json;
+      try { json = JSON.stringify(value); }
+      catch (e) {
+        const err = new Error('No se pudo preparar la preferencia para guardar.');
+        err.code = 'STORAGE_FULL';
+        throw err;
+      }
+      try {
+        localStorage.setItem(key, json);
+        return true;
+      } catch (e) {
+        console.error('No se pudo guardar en almacenamiento local:', e);
+        const err = new Error('No se pudo guardar: el almacenamiento del dispositivo está lleno o bloqueado.');
+        err.code = 'STORAGE_FULL';
+        throw err;
+      }
     },
-    remove(key) { try { localStorage.removeItem(key); } catch (e) {} }
+    remove(key) {
+      try { localStorage.removeItem(key); return true; }
+      catch (e) {
+        console.error('No se pudo eliminar del almacenamiento local:', e);
+        const err = new Error('No se pudo actualizar el almacenamiento del dispositivo.');
+        err.code = 'STORAGE_FULL';
+        throw err;
+      }
+    }
   };
 
   /* ---------- Estado global ---------- */
@@ -126,7 +149,9 @@
     if (saved && saved.preset) {
       const p = computePeriod(saved.preset, saved.start, saved.end);
       state.period = p;
-      if (p.preset !== saved.preset) savePeriod(); // p. ej. YEAR guardado de un año anterior
+      if (p.preset !== saved.preset) {
+        try { savePeriod(); } catch (e) { console.warn('No se pudo guardar el periodo:', e); } // p. ej. YEAR guardado de un año anterior
+      }
     } else {
       state.period = computePeriod('YEAR');
     }

@@ -212,11 +212,37 @@ const colorsXml = `<?xml version="1.0" encoding="utf-8"?>
 </resources>
 `;
 
-const resValues = path.join(androidDir, 'app', 'src', 'main', 'res', 'values');
+const resRoot = path.join(androidDir, 'app', 'src', 'main', 'res');
+const resValues = path.join(resRoot, 'values');
 fs.mkdirSync(resValues, { recursive: true });
 fs.writeFileSync(mainActivityPath, mainActivity, 'utf8');
 fs.writeFileSync(path.join(resValues, 'styles.xml'), stylesXml, 'utf8');
 fs.writeFileSync(path.join(resValues, 'colors.xml'), colorsXml, 'utf8');
+
+/* Iconos y splash propios (Menta Aqua): reemplazan los recursos por defecto de Capacitor */
+const assetRoot = path.join(root, 'scripts', 'assets');
+let copiedAssets = 0;
+if (fs.existsSync(assetRoot)) {
+  const copyTree = (srcDir, destDir) => {
+    fs.mkdirSync(destDir, { recursive: true });
+    for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+      const src = path.join(srcDir, entry.name);
+      const dest = path.join(destDir, entry.name);
+      if (entry.isDirectory()) copyTree(src, dest);
+      else if (/\.(png|xml)$/i.test(entry.name)) {
+        fs.copyFileSync(src, dest);
+        copiedAssets++;
+      }
+    }
+  };
+  copyTree(assetRoot, resRoot);
+  // Fondo adaptativo del icono: verde Menta Aqua
+  fs.writeFileSync(
+    path.join(resValues, 'ic_launcher_background.xml'),
+    `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#12A47C</color>\n</resources>\n`,
+    'utf8'
+  );
+}
 
 /*
  * Firma estable + versionCode creciente para que Android acepte la APK como ACTUALIZACIÓN.
@@ -262,4 +288,5 @@ if (patchedGradle !== gradle) {
 
 console.log('[patch-android] MainActivity parcheada:', path.relative(root, mainActivityPath));
 console.log('[patch-android] styles.xml y colors.xml actualizados (fondo claro, barras transparentes)');
+console.log(`[patch-android] Iconos y splash propios aplicados (${copiedAssets} archivos)`);
 console.log(`[patch-android] Firma estable aplicada · versionCode ${versionCode} · versionName ${versionName}`);

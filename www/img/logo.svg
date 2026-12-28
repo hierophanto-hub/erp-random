@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="ERP Cuba Pro">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1FBE95"/>
+      <stop offset="1" stop-color="#0B7F60"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity=".28"/>
+      <stop offset=".55" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="500" height="500" rx="124" fill="url(#bg)"/>
+  <rect x="6" y="6" width="500" height="500" rx="124" fill="url(#sheen)"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="46" stroke-linecap="round">
+    <path d="M 344 150 A 152 152 0 1 0 355 356"/>
+  </g>
+  <g fill="#FFFFFF">
+    <rect x="191" y="272" width="30" height="72" rx="12"/>
+    <rect x="241" y="230" width="30" height="114" rx="12"/>
+    <rect x="291" y="190" width="30" height="154" rx="12"/>
+  </g>
+</svg>

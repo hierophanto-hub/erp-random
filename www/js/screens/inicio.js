@@ -72,16 +72,6 @@
         </div>
       </div>
 
-      <div class="section-head">
-        <h2 class="section-title">Acciones rápidas</h2>
-      </div>
-      <div class="quick-grid">
-        <button type="button" class="quick" data-quick="new-sale"><span class="q-ic">${ic('shopping-bag')}</span>Venta</button>
-        <button type="button" class="quick" data-quick="new-expense"><span class="q-ic amber">${ic('receipt')}</span>Gasto</button>
-        <button type="button" class="quick" data-quick="new-purchase"><span class="q-ic blue">${ic('truck')}</span>Compra</button>
-        <button type="button" class="quick" data-action="go" data-tab="inventario" data-sub="costsheet"><span class="q-ic violet">${ic('calculator')}</span>Análisis</button>
-      </div>
-
       <div class="card">
         <div class="row-flex between">
           <div>
@@ -97,7 +87,7 @@
             <div class="empty-ic">${ic('chart-line')}</div>
             <h3>Sin ventas en este periodo</h3>
             <p>Registra tu primera venta o cambia el periodo para ver la tendencia.</p>
-            <button type="button" class="btn btn-soft btn-sm" data-quick="new-sale">${ic('plus')} Registrar venta</button>
+            <button type="button" class="btn btn-soft btn-sm" data-action="quick" data-quick="new-sale">${ic('plus')} Registrar venta</button>
           </div>`}
       </div>
 
@@ -180,7 +170,7 @@
   Screens.dashboard = {
     title: 'Inicio',
     period: true,
-    fab: { label: 'Nueva venta', icon: 'plus', action: 'new-sale' },
+    fab: { label: 'Nuevo registro', icon: 'plus', action: 'quick-menu', only: true },
     render,
   };
 })();

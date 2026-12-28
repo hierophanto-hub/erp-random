@@ -19,8 +19,12 @@
     return { bruto: b, ret, ft, ss, vac, neto: b - ret, costoEmp: b + ft + ss };
   }
 
+  function workerSearch(w) {
+    return [w.nombre, w.ci_nit, w.municipio, w.cargo, w.periodicidad].join(' ').toLowerCase();
+  }
+
   function workerCard(w, yr) {
-    const search = [w.nombre, w.ci_nit, w.municipio, w.cargo, w.periodicidad].join(' ').toLowerCase();
+    const search = workerSearch(w);
     return `<div class="biz" data-search-item data-search="${esc(search)}">
       <div class="biz-top">
         <div class="row-ic avatar green">${ic('user-round')}</div>
@@ -46,9 +50,14 @@
     </div>`;
   }
 
+  function paymentSearch(p) {
+    const medio = p.medio_pago === 'EFECTIVO' ? 'EFECTIVO' : 'BANCO_FISCAL';
+    return [p.fecha_pago, p.trabajador_nombre, p.periodo, medio].join(' ').toLowerCase();
+  }
+
   function paymentCard(p) {
     const medio = p.medio_pago === 'EFECTIVO' ? 'EFECTIVO' : 'BANCO_FISCAL';
-    const search = [p.fecha_pago, p.trabajador_nombre, p.periodo, medio].join(' ').toLowerCase();
+    const search = paymentSearch(p);
     const onat = Number(p.fuerza_trabajo || 0) + Number(p.seg_social || 0);
     return `<div class="biz" data-search-item data-search="${esc(search)}">
       <div class="biz-top">
@@ -120,7 +129,7 @@
           <div class="list-head">
             <div class="list-title">${ic('users')} Plantilla <span class="count-badge" data-search-count>${PAY.workers.length}</span></div>
           </div>
-          <div class="list">${PAY.workers.map((w) => workerCard(w, yr)).join('')}</div>
+          ${UI.pagedList('workers-list', { items: PAY.workers, render: (w) => workerCard(w, yr), search: workerSearch })}
           ${UI.searchEmpty('No hay trabajadores que coincidan con la búsqueda.')}
           <div class="info-note">${ic('info')} La plantilla alimenta la <b>DJ-08 (filas 69–86)</b> y el cálculo de nómina. En régimen TCP el máximo legal es de 3 trabajadores contratados.</div>
         ` : UI.empty({
@@ -135,7 +144,7 @@
           <div class="list-head">
             <div class="list-title">${ic('receipt')} Pagos del periodo <span class="count-badge" data-search-count>${PAY.payments.length}</span></div>
           </div>
-          <div class="list">${PAY.payments.map(paymentCard).join('')}</div>
+          ${UI.pagedList('payments-list', { items: PAY.payments, render: paymentCard, search: paymentSearch })}
           ${UI.searchEmpty('No hay pagos que coincidan con la búsqueda.')}
         ` : UI.empty({
           icon: 'banknote',
@@ -196,7 +205,7 @@
       </div>
     </form>`;
     const footer = `
-      <button type="button" class="btn btn-neutral" data-action="close-sheet">Cancelar</button>
+      <button type="button" class="btn btn-neutral" data-action="cancel-sheet">Cancelar</button>
       <button type="submit" form="worker-form" class="btn btn-primary">${ic('check')} ${w ? 'Guardar cambios' : 'Agregar trabajador'}</button>`;
     UI.sheet({ title: w ? 'Editar trabajador' : 'Nuevo trabajador', sub: 'Datos para nómina y DJ-08', body, footer });
   }
@@ -277,7 +286,7 @@
       <div class="form-note">${ic('info')} Al registrar el pago se crea el gasto deducible <b>Nómina</b> y el egreso en caja o banco según el medio elegido.</div>
     </form>`;
     const footer = `
-      <button type="button" class="btn btn-neutral" data-action="close-sheet">Cancelar</button>
+      <button type="button" class="btn btn-neutral" data-action="cancel-sheet">Cancelar</button>
       <button type="submit" form="payroll-form" class="btn btn-primary">${ic('check')} Registrar pago</button>`;
     const s = UI.sheet({ title: 'Registrar pago de nómina', sub: 'Cálculo automático de retenciones y aportes', body, footer });
     const $ = (n) => s.el.querySelector('#' + n);

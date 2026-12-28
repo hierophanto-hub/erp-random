@@ -389,24 +389,269 @@
     });
   }
 
+  /* ---------- Borradores de formularios en hojas ---------- */
+  const DRAFT_PREFIX = 'erp_cuba_draft_';
+
+  function isDraftField(el) {
+    if (!el || !el.name || el.disabled) return false;
+    const tag = el.tagName;
+    if (tag !== 'INPUT' && tag !== 'SELECT' && tag !== 'TEXTAREA') return false;
+    if (tag === 'INPUT') {
+      const t = (el.type || 'text').toLowerCase();
+      if (['hidden', 'file', 'submit', 'button', 'reset', 'password', 'image'].indexOf(t) >= 0) return false;
+    }
+    return true;
+  }
+  function draftFields(form) {
+    return Array.from(form.elements || []).filter(isDraftField);
+  }
+  function serializeDraftForm(form) {
+    const out = {};
+    for (const el of draftFields(form)) {
+      if (el.type === 'checkbox') out[el.name] = !!el.checked;
+      else if (el.type === 'radio') { if (el.checked) out[el.name] = el.value; }
+      else out[el.name] = el.value == null ? '' : String(el.value);
+    }
+    return out;
+  }
+  function applyDraftForm(form, values) {
+    const fields = draftFields(form);
+    for (const el of fields) {
+      if (!Object.prototype.hasOwnProperty.call(values, el.name)) continue;
+      const val = values[el.name];
+      try {
+        if (el.type === 'checkbox') el.checked = !!val;
+        else if (el.type === 'radio') el.checked = String(el.value) === String(val);
+        else el.value = val == null ? '' : String(val);
+      } catch (_) {}
+    }
+    // Primero los textarea (suelen serializar estado compuesto, p. ej. el carrito de venta)
+    // para que los eventos de los demás campos no sobrescriban ese estado antes de cargarlo.
+    const ordered = fields.filter((el) => el.tagName === 'TEXTAREA').concat(fields.filter((el) => el.tagName !== 'TEXTAREA'));
+    for (const el of ordered) {
+      try {
+        if (el.type === 'checkbox' || el.type === 'radio') {
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+        } else if (el.tagName === 'SELECT') {
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+        } else if (el.type === 'date') {
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+        } else {
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      } catch (_) {}
+    }
+  }
+  function draftScope(form) {
+    const type = form.dataset ? form.dataset.form : '';
+    if (!type) return null;
+    if (form.dataset.draft === 'off') return null;
+    let suffix = '';
+    const idEl = form.querySelector('input[name="id"]');
+    const editEl = form.querySelector('input[name="edit_sku"]');
+    if (idEl && idEl.value) suffix = '_' + idEl.value;
+    else if (editEl && editEl.value) suffix = '_' + editEl.value;
+    if (form.dataset.kind) suffix += '_' + form.dataset.kind + (form.dataset.id ? '_' + form.dataset.id : '');
+    return type + suffix;
+  }
+  function clearDraftForm(form) {
+    if (!form) return;
+    const scope = draftScope(form);
+    if (!scope) return;
+    try { localStorage.removeItem(DRAFT_PREFIX + scope); } catch (_) {}
+  }
+  function initSheetDraft(entry) {
+    const form = entry.root.querySelector('form[data-form]');
+    if (!form || form.dataset.draft === 'off') return;
+    if (!draftScope(form) && !form.dataset.form) return;
+    const initial = serializeDraftForm(form);
+    const getKey = () => {
+      const scope = draftScope(form);
+      return scope ? DRAFT_PREFIX + scope : null;
+    };
+    const clearDraft = () => {
+      const key = getKey();
+      if (!key) return;
+      try { localStorage.removeItem(key); } catch (_) {}
+    };
+    entry.clearDraft = clearDraft;
+    const saveDraft = () => {
+      if (entry.closed) return;
+      const key = getKey();
+      if (!key) return;
+      const cur = serializeDraftForm(form);
+      if (JSON.stringify(cur) === JSON.stringify(initial)) {
+        try { localStorage.removeItem(key); } catch (_) {}
+        return;
+      }
+      try {
+        localStorage.setItem(key, JSON.stringify({ v: 1, savedAt: Date.now(), values: cur }));
+      } catch (e) { console.warn('No se pudo guardar el borrador del formulario:', e); }
+    };
+    form.addEventListener('input', saveDraft);
+    form.addEventListener('change', saveDraft);
+
+    const restore = () => {
+      if (entry.closed) return;
+      const key = getKey();
+      if (!key) return;
+      let draft = null;
+      try {
+        const raw = localStorage.getItem(key);
+        if (raw) {
+          const obj = JSON.parse(raw);
+          if (obj && obj.values && typeof obj.values === 'object') draft = obj.values;
+        }
+      } catch (_) { draft = null; }
+      if (!draft) return;
+      applyDraftForm(form, draft);
+      const bodyEl = entry.root.querySelector('.sheet-body');
+      if (!bodyEl) return;
+      const banner = document.createElement('div');
+      banner.className = 'draft-banner';
+      banner.setAttribute('data-draft-banner', '');
+      banner.innerHTML = `<span class="draft-banner-text">${ic('history')} Borrador recuperado</span><span class="draft-sep">·</span><button type="button" class="draft-discard" data-draft-discard>Descartar</button>`;
+      bodyEl.insertBefore(banner, bodyEl.firstChild);
+      if (window.lucide && lucide.createIcons) { try { lucide.createIcons(); } catch (_) {} }
+      const discardBtn = banner.querySelector('[data-draft-discard]');
+      if (discardBtn) {
+        discardBtn.addEventListener('click', () => {
+          clearDraft();
+          applyDraftForm(form, initial);
+          banner.remove();
+        });
+      }
+    };
+    Promise.resolve().then(restore);
+  }
+
+  /* ---------- Listas grandes: paginación 50 en 50 + búsqueda ---------- */
+  const LIST_PAGE = 50;
+  const listRegistry = {};
+
+  function resetLists() {
+    Object.keys(listRegistry).forEach((k) => delete listRegistry[k]);
+  }
+  function listElById(id) {
+    try { return document.querySelector(`[data-paged-list="${String(id).replace(/["\\]/g, '\\$&')}"]`); }
+    catch (_) { return null; }
+  }
+  function listMatches(reg) {
+    const q = reg.q;
+    if (!q) return reg.items;
+    const search = reg.search;
+    return reg.items.filter((it) => {
+      let hay = '';
+      try { hay = String(search ? search(it) : (it && it.search != null ? it.search : '')).toLowerCase(); } catch (_) { hay = ''; }
+      return hay.indexOf(q) >= 0;
+    });
+  }
+  function listMoreHtml(reg, total) {
+    if (reg.shown >= total || total === 0) return '';
+    const count = Math.min(reg.perPage, total - reg.shown);
+    return `<button type="button" class="btn btn-neutral btn-sm list-more-btn" data-action="list-more" data-list="${esc(reg.id)}">${ic('chevron-down')} Cargar ${count} más <span class="list-more-count">${reg.shown} de ${total}</span></button>`;
+  }
+  function updateListMeta(reg, matches) {
+    const el = listElById(reg.id);
+    const scope = (el && (el.closest('.screen') || el.closest('.layer'))) || document;
+    const cnt = scope.querySelector('[data-search-count]');
+    if (cnt) cnt.textContent = reg.q ? `${matches.length} / ${reg.items.length}` : String(reg.items.length);
+    const emp = scope.querySelector('[data-search-empty]');
+    if (emp) emp.hidden = !(reg.q && matches.length === 0);
+    void reg.shown;
+  }
+  function pagedList(id, opts) {
+    const o = opts || {};
+    const items = Array.isArray(o.items) ? o.items : [];
+    const perPage = Math.max(1, Number(o.perPage) || LIST_PAGE);
+    const reg = {
+      id, items,
+      render: typeof o.render === 'function' ? o.render : (x) => String(x),
+      search: typeof o.search === 'function' ? o.search : (x) => (x && x.search != null ? String(x.search) : ''),
+      q: '', shown: Math.min(perPage, items.length), perPage,
+    };
+    listRegistry[id] = reg;
+    const first = items.slice(0, reg.shown).map(reg.render).join('');
+    return `<div class="list" id="${esc(id)}" data-paged-list="${esc(id)}">${first}</div>
+      <div class="list-more" id="${esc(id)}-more">${listMoreHtml(reg, items.length)}</div>`;
+  }
+  function loadMoreList(id) {
+    const reg = listRegistry[id];
+    if (!reg) return;
+    const listEl = listElById(id);
+    if (!listEl) return;
+    const matches = listMatches(reg);
+    const next = matches.slice(reg.shown, reg.shown + reg.perPage);
+    if (!next.length) return;
+    reg.shown += next.length;
+    listEl.insertAdjacentHTML('beforeend', next.map(reg.render).join(''));
+    icons(listEl);
+    const moreEl = document.getElementById(id + '-more');
+    if (moreEl) moreEl.innerHTML = listMoreHtml(reg, matches.length);
+    updateListMeta(reg, matches);
+  }
+  function filterList(id, q) {
+    const reg = listRegistry[id];
+    if (!reg) return;
+    reg.q = String(q || '').trim().toLowerCase();
+    const matches = listMatches(reg);
+    reg.shown = Math.min(reg.perPage, matches.length);
+    const listEl = listElById(id);
+    if (!listEl) return;
+    listEl.innerHTML = matches.slice(0, reg.shown).map(reg.render).join('');
+    icons(listEl);
+    const moreEl = document.getElementById(id + '-more');
+    if (moreEl) moreEl.innerHTML = listMoreHtml(reg, matches.length);
+    updateListMeta(reg, matches);
+  }
+
+  /* ---------- Menú rápido de acciones (FAB + en Inicio) ---------- */
+  function actionMenu(opts) {
+    const o = Object.assign({ title: 'Nuevo registro', items: [] }, opts);
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (val) => { if (settled) return; settled = true; resolve(val); };
+      const items = Array.isArray(o.items) ? o.items : [];
+      const itemsHtml = items.map((it, i) => `<button type="button" class="qm-item" data-qm="${i}" role="menuitem">
+        <span class="qm-label">${esc(it.label || '')}</span>
+        <span class="q-ic ${esc(it.tone || '')}">${ic(it.icon || 'plus')}</span>
+      </button>`).join('');
+      const html = `<div class="backdrop" data-action="close-sheet"></div>
+        <div class="qm-wrap" role="menu" aria-label="${esc(o.title)}">
+          <div class="qm-title">${esc(o.title)}</div>
+          <div class="qm-card">${itemsHtml}</div>
+        </div>`;
+      const entry = openLayer(html, { kind: 'quick', layerClass: 'quick-layer', onClose: () => done(null) });
+      entry.root.querySelectorAll('[data-qm]').forEach((btn) => {
+        btn.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          const it = items[Number(btn.dataset.qm)];
+          done(it ? it.value : null);
+          dismiss(entry, false);
+        });
+      });
+    });
+  }
+
   /* ---------- Capas (sheets / dialogs) ---------- */
   function layerRoot() { return document.getElementById('layer-root') || document.body; }
 
   function openLayer(html, opts) {
     opts = opts || {};
     const root = document.createElement('div');
-    root.className = 'layer' + (opts.kind === 'dialog' ? ' center' : '');
+    root.className = 'layer' + (opts.kind === 'dialog' ? ' center' : '') + (opts.layerClass ? ' ' + opts.layerClass : '');
     root.innerHTML = html;
     layerRoot().appendChild(root);
     document.body.classList.add('locked');
 
     const entry = {
-      root, kind: opts.kind || 'sheet', opts, closed: false,
+      root, kind: opts.kind || 'sheet', opts, closed: false, clearDraft: null,
       close() { dismiss(entry, false); },
     };
     layers.push(entry);
 
-    // Cierre por botón/backdrop genérico
+    // Cierre por botón/backdrop genérico (conserva borrador si existe)
     root.querySelectorAll('[data-action="close-sheet"]').forEach((el) => {
       el.addEventListener('click', (ev) => {
         ev.preventDefault();
@@ -414,12 +659,118 @@
         if (entry === layers[layers.length - 1]) dismiss(entry, false);
       });
     });
+    // Cancelar explícito: descarta el borrador y cierra
+    root.querySelectorAll('[data-action="cancel-sheet"]').forEach((el) => {
+      el.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        if (opts.dismissible === false) return;
+        if (entry !== layers[layers.length - 1]) return;
+        if (typeof entry.clearDraft === 'function') entry.clearDraft();
+        dismiss(entry, false);
+      });
+    });
 
     // Animación de entrada
     requestAnimationFrame(() => requestAnimationFrame(() => root.classList.add('open')));
     icons(root);
+    if (opts.kind === 'sheet') initSheetSwipe(entry);
     if (window.App && App.onLayerOpen) App.onLayerOpen(entry);
     return entry;
+  }
+
+  /* ---------- Deslizar hoja hacia abajo para cerrar (barrita funcional) ---------- */
+  function initSheetSwipe(entry) {
+    if (!entry || !entry.opts || entry.opts.dismissible === false) return;
+    const root = entry.root;
+    const sheetEl = root.querySelector('.sheet');
+    if (!sheetEl) return;
+    const backdrop = root.querySelector('.backdrop');
+    const targets = [root.querySelector('.sheet-handle'), root.querySelector('.sheet-head')].filter(Boolean);
+    if (!targets.length) return;
+    let drag = null;
+
+    const resetSheet = (animate) => {
+      if (animate) {
+        sheetEl.style.transition = 'transform 0.26s cubic-bezier(0.32, 0.72, 0.22, 1)';
+        sheetEl.style.transform = 'translateY(0px)';
+        if (backdrop) backdrop.style.opacity = '';
+        setTimeout(() => {
+          if (entry.closed) return;
+          sheetEl.style.transition = '';
+          sheetEl.style.transform = '';
+        }, 280);
+      } else {
+        sheetEl.style.transition = '';
+        sheetEl.style.transform = '';
+        if (backdrop) backdrop.style.opacity = '';
+      }
+    };
+
+    const detachDrag = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+    };
+
+    const onDown = (ev) => {
+      if (entry.closed || (ev.button != null && ev.button !== 0)) return;
+      if (ev.isPrimary === false) return;
+      if (ev.target && ev.target.closest && ev.target.closest('button,a,input,select,textarea,label')) return;
+      const y = ev.clientY != null ? ev.clientY : null;
+      if (y == null) return;
+      drag = { id: ev.pointerId, startY: y, startT: performance.now(), lastY: y, moved: false };
+      sheetEl.style.transition = 'none';
+      window.addEventListener('pointermove', onMove, { passive: false });
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onCancel);
+      ev.preventDefault();
+    };
+    const onMove = (ev) => {
+      if (!drag || ev.pointerId !== drag.id) return;
+      const y = ev.clientY;
+      if (y == null) return;
+      const dy = Math.max(0, y - drag.startY);
+      drag.lastY = y;
+      if (dy > 3) drag.moved = true;
+      if (dy > 0) {
+        if (ev.cancelable) ev.preventDefault();
+        sheetEl.style.transform = `translateY(${dy}px)`;
+        if (backdrop) backdrop.style.opacity = String(Math.max(0, 1 - dy / 460));
+      } else {
+        sheetEl.style.transform = 'translateY(0px)';
+        if (backdrop) backdrop.style.opacity = '';
+      }
+    };
+    const onUp = (ev) => {
+      if (!drag || (ev && ev.pointerId != null && ev.pointerId !== drag.id)) return;
+      const d = drag;
+      drag = null;
+      detachDrag();
+      const y = ev && ev.clientY != null ? ev.clientY : d.lastY;
+      const dy = Math.max(0, y - d.startY);
+      const dt = Math.max(1, performance.now() - d.startT);
+      const velocity = dy / dt;
+      if (dy > 96 || (dy > 26 && velocity > 0.55)) {
+        sheetEl.style.transition = '';
+        sheetEl.style.transform = '';
+        if (backdrop) backdrop.style.opacity = '';
+        dismiss(entry, false);
+      } else {
+        resetSheet(true);
+      }
+    };
+    const onCancel = (ev) => {
+      if (!drag || (ev && ev.pointerId != null && ev.pointerId !== drag.id)) return;
+      drag = null;
+      detachDrag();
+      resetSheet(true);
+    };
+    targets.forEach((t) => {
+      t.addEventListener('pointerdown', onDown);
+    });
+    // Si la hoja se cierra durante un arrastre, limpiar listeners globales
+    const origDismiss = entry.close;
+    entry.close = function () { detachDrag(); drag = null; origDismiss.call(entry); };
   }
 
   function dismiss(entry, fromHistory) {
@@ -462,6 +813,7 @@
         ${foot}
       </section>`;
     const entry = openLayer(html, { kind: 'sheet', dismissible: o.dismissible !== false, onClose: o.onClose });
+    initSheetDraft(entry);
     const handle = {
       entry,
       el: entry.root,
@@ -783,6 +1135,9 @@
     kpi, badge, progress, empty, searchBox, searchEmpty, skeleton, alert: alertTone,
     backupFallback, copyText,
     fitClass,
+    actionMenu,
+    pagedList, loadMore: loadMoreList, filterList, resetLists,
+    clearDraft: clearDraftForm,
     hasLayers: () => layers.length > 0,
     layerCount: () => layers.length,
     closeLayer: (opts) => closeTop(opts),
