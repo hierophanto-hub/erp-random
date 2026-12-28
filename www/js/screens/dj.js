@@ -97,7 +97,7 @@
         <div class="dj-actions">
           <button type="button" class="btn btn-primary btn-sm dj-act-wide" data-action="dj-print">${ic('printer')} Imprimir / PDF</button>
           <button type="button" class="btn btn-soft btn-sm" data-action="dj-save">${ic('save')} Guardar escenario</button>
-          <button type="button" class="btn btn-neutral btn-sm" data-action="dj-reset">${ic('rotate-ccw')} Restablecer real</button>
+          <button type="button" class="btn btn-neutral btn-sm" data-action="dj-reset">${ic('rotate-ccw')} Restablecer simulado</button>
         </div>
       </div>
 
@@ -159,6 +159,8 @@
     const pairs = djOutputPairs(rRes, sRes);
     Object.keys(pairs).forEach((k) => {
       const rv = pairs[k][0], sv = pairs[k][1];
+      const rout = box.querySelector(`[data-dj-real-out="${k}"]`);
+      if (rout) rout.textContent = fmt(rv);
       const out = box.querySelector(`[data-dj-out="${k}"]`);
       if (out) out.textContent = fmt(sv);
       const dif = box.querySelector(`[data-dj-diff-out="${k}"]`);
@@ -237,7 +239,7 @@
           <div class="dj-sim num"${o.out ? ` data-dj-out="${o.out}"` : ''}>${fmt(sv)}</div>
         </div>
         <div class="dj-values">
-          <span class="k">Real (automático)</span><span class="v num">${fmt(rv)}</span>
+          <span class="k">Real (automático)</span><span class="v num"${o.out ? ` data-dj-real-out="${o.out}"` : ''}>${fmt(rv)}</span>
           <span class="k">Diferencia vs. real</span><span class="v"${o.out ? ` data-dj-diff-out="${o.out}"` : ''}>${diffSpan(diff)}</span>
         </div>
       </div>`;
@@ -300,6 +302,24 @@
     const onatCaja = p.referencia ? fmt(p.referencia.pagos_onat_caja) : fmt(0);
     const refTrab = p.trabajadores || [];
 
+    const toggleRows = [];
+    if (DJ.model === 'DJ-08') toggleRows.push(['usar_regla_80_20', 'Regla 80/20', 'Gastos sin justificar hasta 20%']);
+    toggleRows.push(['bonif_pronto_pago', 'Pronto pago (−5%)', 'Pago dentro del plazo']);
+    toggleRows.push(['bonif_electronico', 'Pago electrónico (−3%)', 'Canales electrónicos']);
+    const bonusesHtml = `<div class="card tight dj-toggles">
+      <div class="card-title" style="font-size:15px">Bonificaciones y reglas</div>
+      <div class="card-sub">Actívalas en el escenario <b>real automático</b> y compáralas con el simulado.</div>
+      <div class="dj-toggle-grid">
+        <div></div>
+        <div class="dj-tg-head real">Real</div>
+        <div class="dj-tg-head sim">Sim</div>
+        ${toggleRows.map(([k, t, d]) => `<div class="dj-tg-label"><b>${t}</b><small>${d}</small></div>
+          <label class="switch mini" title="Real: ${esc(t)}"><input type="checkbox" data-dj-real-key="${k}" ${real[k] ? 'checked' : ''} aria-label="${esc(t)} en escenario real" /><span class="track"></span></label>
+          <label class="switch mini" title="Simulado: ${esc(t)}"><input type="checkbox" data-dj-key="${k}" ${sim[k] ? 'checked' : ''} aria-label="${esc(t)} en escenario simulado" /><span class="track"></span></label>`).join('')}
+      </div>
+      <div class="dj-toggle-note">${ic('info')}<span>Las opciones del escenario real se guardan en este dispositivo y se aplican al saldo real.</span></div>
+    </div>`;
+
     const escHtml = sRes.detalle.length ? `<div class="card tight" id="dj-tramos">
       <div class="card-title" style="font-size:15px">Desglose por tramos de la escala progresiva</div>
       <div class="card-sub">Cálculo simulado · ${esc(DJ.model === 'SOCIOS' ? 'Escala de dividendos' : 'Escala DJ ' + p.anio_fiscal)}</div>
@@ -335,26 +355,13 @@
             <div class="tiny t-muted" style="margin-top:2px">NIT: <b>${esc((p.empresa && p.empresa.nit) || 'Sin NIT')}</b> · Vencimiento ref.: <b>${deadline}</b> · Ejercicio ${esc(p.year)}</div>
           </div>
         </div>
-        <div class="divider" style="margin:12px 0"></div>
-        <div class="stack stack-sm">
-          ${DJ.model === 'DJ-08' ? `<label class="switch-row" style="padding:0">
-            <span class="switch-text"><span class="t">Regla 80/20 de gastos</span><span class="d">Admite hasta el 20% de gastos sin justificación</span></span>
-            <span class="switch"><input type="checkbox" data-dj-key="usar_regla_80_20" ${sim.usar_regla_80_20 ? 'checked' : ''} /><span class="track"></span></span>
-          </label>` : ''}
-          <label class="switch-row" style="padding:0">
-            <span class="switch-text"><span class="t">Pronto pago (−5%)</span><span class="d">Bonificación por pago dentro del plazo</span></span>
-            <span class="switch"><input type="checkbox" data-dj-key="bonif_pronto_pago" ${sim.bonif_pronto_pago ? 'checked' : ''} /><span class="track"></span></span>
-          </label>
-          <label class="switch-row" style="padding:0">
-            <span class="switch-text"><span class="t">Pago electrónico (−3%)</span><span class="d">Bonificación por pago por canales electrónicos</span></span>
-            <span class="switch"><input type="checkbox" data-dj-key="bonif_electronico" ${sim.bonif_electronico ? 'checked' : ''} /><span class="track"></span></span>
-          </label>
-        </div>
       </div>
+
+      ${bonusesHtml}
 
       <div class="card tight">
         <div class="card-title" style="font-size:15px">Casillas de la declaración</div>
-        <div class="card-sub">Edita la columna <b>simulada</b> para proyectar tu declaración. La columna real se calcula con tus datos.</div>
+        <div class="card-sub">Edita la columna <b>simulada</b> para proyectar tu declaración. La columna real se calcula con tus datos y las bonificaciones reales.</div>
         <div class="summary-list" style="margin-top:4px">
           ${rowsHtml}
         </div>
@@ -364,6 +371,25 @@
       ${escHtml}
       ${workersHtml}
     `;
+
+    box.querySelectorAll('[data-dj-real-key]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        const k = inp.dataset.djRealKey;
+        if (!DJ.prefill) return;
+        const mk2 = djModelKey(DJ.model);
+        if (!DJ.prefill[mk2]) DJ.prefill[mk2] = {};
+        DJ.prefill[mk2][k] = inp.checked;
+        djRefreshOutputs();
+        const realOpts = {};
+        ['bonif_pronto_pago', 'bonif_electronico', 'usar_regla_80_20'].forEach((kk) => {
+          if (typeof DJ.prefill[mk2][kk] === 'boolean') realOpts[kk] = DJ.prefill[mk2][kk];
+        });
+        api('/api/dj/real-options', {
+          method: 'POST',
+          body: JSON.stringify({ year: DJ.year, model: DJ.model, options: realOpts }),
+        }).catch((err) => UI.toast((err && err.message) || 'No se pudo guardar la opción real.', 'error'));
+      });
+    });
 
     box.querySelectorAll('[data-dj-key]').forEach((inp) => {
       const k = inp.dataset.djKey;
@@ -434,7 +460,7 @@
     'dj-reset': () => {
       const mk = djModelKey(DJ.model);
       DJ.sim = { ...((DJ.prefill && DJ.prefill[mk]) || {}) };
-      UI.toast('Valores reales restablecidos.', 'info');
+      UI.toast('Escenario simulado restablecido al real.', 'info');
       djRenderBody();
     },
     'dj-save': () => djSaveScenario(),

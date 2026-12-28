@@ -582,6 +582,7 @@
       DB.nominas = [];
       DB.movimientos_caja = [];
       DB.dj_escenarios = [];
+      DB.dj_opciones_reales = {};
       for (const prod of DB.productos || []) {
         prod.stock_actual = 0;
         prod.costo_promedio = 0;
@@ -1081,6 +1082,16 @@
       }));
       const impV = Number((pf.ventas * 0.10).toFixed(2));
       const terr = Number((pf.ventas * 0.01).toFixed(2));
+      const realOptsAll = (DB.dj_opciones_reales || {})[String(yr)] || {};
+      const pickRealOpts = (mk, fallback) => {
+        const saved = realOptsAll[mk];
+        if (!saved || typeof saved !== "object") return fallback;
+        const out = { ...fallback };
+        for (const k of ["bonif_pronto_pago", "bonif_electronico", "usar_regla_80_20"]) {
+          if (typeof saved[k] === "boolean") out[k] = saved[k];
+        }
+        return out;
+      };
       return jsonResp({
         year: yr, anio_fiscal: yk, tipo_entidad: emp.tipo_entidad,
         default_model: emp.tipo_entidad === "MIPYME" || emp.tipo_entidad === "CNA" ? "DJ-01" : "DJ-08",
@@ -1088,12 +1099,29 @@
         minimo_exento: yrRule.minimo_exento_anual,
         escala_dj_tramos: ESCALA_DJ_TRAMOS[yk].map(([l, r]) => [l === Infinity ? null : l, r]),
         escala_dividendos: ESCALA_DIVIDENDOS,
-        dj01: { ingresos_brutos: Number(pf.ventas.toFixed(2)), devoluciones: 0, impuesto_ventas: impV, costo_venta: Number(pf.costo_ventas.toFixed(2)), gastos_deducibles: Number(gDed.toFixed(2)), gastos_no_deducibles: Number(gNoDed.toFixed(2)), otros_tributos_ded: Number((terr + nFt + nSs).toFixed(2)), tasa_utilidades_pct: emp.tipo_entidad === "CNA" ? 25 : yrRule.utilidades_mipyme, pagos_a_cuenta: 0, bonif_pronto_pago: false, bonif_electronico: false },
-        dj08: { ingresos_brutos: Number(pf.ventas.toFixed(2)), gastos_justificados: Number(gDoc.toFixed(2)), gastos_no_justificados: Number(gNoDoc.toFixed(2)), tributos_pagados: Number((impV + nFt).toFixed(2)), pagos_a_cuenta: Number((pf.ventas * 0.05).toFixed(2)), retenciones: 0, usar_regla_80_20: true, bonif_pronto_pago: false, bonif_electronico: false },
-        socios: { dividendos_brutos: Number(Math.max(0, pf.util_neta).toFixed(2)), cess_pagada: Number((Number(emp.base_cess || 0) * 0.20 * 12).toFixed(2)), retencion_anticipada: Number((Math.max(0, pf.util_neta) * 0.05).toFixed(2)), bonif_pronto_pago: false, bonif_electronico: false },
+        dj01: pickRealOpts("dj01", { ingresos_brutos: Number(pf.ventas.toFixed(2)), devoluciones: 0, impuesto_ventas: impV, costo_venta: Number(pf.costo_ventas.toFixed(2)), gastos_deducibles: Number(gDed.toFixed(2)), gastos_no_deducibles: Number(gNoDed.toFixed(2)), otros_tributos_ded: Number((terr + nFt + nSs).toFixed(2)), tasa_utilidades_pct: emp.tipo_entidad === "CNA" ? 25 : yrRule.utilidades_mipyme, pagos_a_cuenta: 0, bonif_pronto_pago: false, bonif_electronico: false }),
+        dj08: pickRealOpts("dj08", { ingresos_brutos: Number(pf.ventas.toFixed(2)), gastos_justificados: Number(gDoc.toFixed(2)), gastos_no_justificados: Number(gNoDoc.toFixed(2)), tributos_pagados: Number((impV + nFt).toFixed(2)), pagos_a_cuenta: Number((pf.ventas * 0.05).toFixed(2)), retenciones: 0, usar_regla_80_20: true, bonif_pronto_pago: false, bonif_electronico: false }),
+        socios: pickRealOpts("socios", { dividendos_brutos: Number(Math.max(0, pf.util_neta).toFixed(2)), cess_pagada: Number((Number(emp.base_cess || 0) * 0.20 * 12).toFixed(2)), retencion_anticipada: Number((Math.max(0, pf.util_neta) * 0.05).toFixed(2)), bonif_pronto_pago: false, bonif_electronico: false }),
         referencia: { nomina_bruta: Number(nBruta.toFixed(2)), nomina_ft: Number(nFt.toFixed(2)), nomina_ss: Number(nSs.toFixed(2)), pagos_onat_caja: Number(onat.toFixed(2)), utilidad_neta_erp: Number(pf.util_neta.toFixed(2)) },
         trabajadores: trabs,
       });
+    }
+    if (p === "/api/dj/real-options" && (method === "POST" || method === "PUT")) {
+      const emp = getEmp();
+      const yr = String(Number(body.year) || Number(emp.anio_fiscal));
+      const map = { "DJ-01": "dj01", "DJ-08": "dj08", "SOCIOS": "socios", dj01: "dj01", dj08: "dj08", socios: "socios" };
+      const mk = map[body.model];
+      if (!mk) return errResp("Modelo inválido", 400);
+      const src = body.options && typeof body.options === "object" ? body.options : {};
+      const clean = {};
+      for (const k of ["bonif_pronto_pago", "bonif_electronico", "usar_regla_80_20"]) {
+        if (typeof src[k] === "boolean") clean[k] = src[k];
+      }
+      if (!DB.dj_opciones_reales || typeof DB.dj_opciones_reales !== "object") DB.dj_opciones_reales = {};
+      if (!DB.dj_opciones_reales[yr] || typeof DB.dj_opciones_reales[yr] !== "object") DB.dj_opciones_reales[yr] = {};
+      DB.dj_opciones_reales[yr][mk] = { ...(DB.dj_opciones_reales[yr][mk] || {}), ...clean };
+      saveDB();
+      return jsonResp({ ok: true, year: Number(yr), model: mk, options: DB.dj_opciones_reales[yr][mk] });
     }
     if (p === "/api/dj/scenarios" && method === "GET") {
       const yr = q("year"), mod = q("model");

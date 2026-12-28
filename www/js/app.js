@@ -174,6 +174,7 @@
     const fab = document.getElementById('fab');
     const label = document.getElementById('fab-label');
     if (!fab) return;
+    document.body.classList.toggle('has-fab', !!(screen && screen.fab));
     if (screen && screen.fab) {
       fab.classList.remove('hidden');
       fab.dataset.fab = screen.fab.action;
@@ -263,7 +264,7 @@
   }
 
   /* ---------- Cabecera colapsable y dock auto-ocultable ---------- */
-  const CHROME = { lastY: 0, collapsed: false, dockHidden: false, raf: 0 };
+  const CHROME = { lastY: 0, collapsed: false, dockHidden: false, raf: 0, acc: 0 };
 
   function setHeaderCollapsed(on) {
     on = !!on;
@@ -278,6 +279,7 @@
     document.body.classList.toggle('dock-hidden', on);
   }
   function resetScrollChrome() {
+    CHROME.acc = 0;
     setHeaderCollapsed(false);
     setDockHidden(false);
     CHROME.lastY = 0;
@@ -290,18 +292,31 @@
       const y = Math.max(0, window.scrollY || doc.scrollTop || 0);
       const dy = y - CHROME.lastY;
       const maxY = Math.max(0, doc.scrollHeight - window.innerHeight);
-      const nearBottom = maxY > 0 && y >= maxY - 24;
-      if (y <= 12) {
+      const nearBottom = maxY > 0 && y >= maxY - 28;
+
+      if (y <= 8) {
+        CHROME.acc = 0;
         setHeaderCollapsed(false);
         setDockHidden(false);
-      } else if (dy > 1.5) {
-        if (y > 24) setHeaderCollapsed(true);
-        if (y > 120 && dy > 2 && !UI.hasLayers() && !document.body.classList.contains('ime-open')) setDockHidden(true);
-      } else if (dy < -1.5) {
-        if (CHROME.collapsed && (dy < -5 || y < 40)) setHeaderCollapsed(false);
-        setDockHidden(false);
+      } else if (dy !== 0) {
+        // Acumulador con histéresis: evita parpadeos y da tiempo a la transición líquida
+        if ((dy > 0) !== (CHROME.acc > 0)) CHROME.acc = 0;
+        CHROME.acc += dy;
+        if (CHROME.acc > 220) CHROME.acc = 220;
+        if (CHROME.acc < -220) CHROME.acc = -220;
+
+        if (CHROME.acc > 10) {
+          if (y > 18) setHeaderCollapsed(true);
+          if (y > 96 && !UI.hasLayers() && !document.body.classList.contains('ime-open')) setDockHidden(true);
+        } else if (CHROME.acc < -8) {
+          setDockHidden(false);
+          if (CHROME.collapsed && (y < 72 || CHROME.acc < -24)) setHeaderCollapsed(false);
+        }
       }
-      if (nearBottom) setDockHidden(false);
+      if (nearBottom) {
+        setDockHidden(false);
+        CHROME.acc = Math.max(CHROME.acc, 0);
+      }
       CHROME.lastY = y;
     };
     if (typeof requestAnimationFrame === 'function') CHROME.raf = requestAnimationFrame(step);

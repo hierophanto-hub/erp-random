@@ -218,5 +218,48 @@ fs.writeFileSync(mainActivityPath, mainActivity, 'utf8');
 fs.writeFileSync(path.join(resValues, 'styles.xml'), stylesXml, 'utf8');
 fs.writeFileSync(path.join(resValues, 'colors.xml'), colorsXml, 'utf8');
 
+/*
+ * Firma estable + versionCode creciente para que Android acepte la APK como ACTUALIZACIÓN.
+ * Sin esto, cada runner de GitHub genera un debug.keystore distinto y Android rechaza
+ * instalar encima (hay que desinstalar). La keystore queda versionada en scripts/.
+ */
+const keystoreSrc = path.join(root, 'scripts', 'erp-cuba-update.p12');
+const keystoreDest = path.join(androidDir, 'app', 'erp-cuba-update.p12');
+if (fs.existsSync(keystoreSrc)) {
+  fs.copyFileSync(keystoreSrc, keystoreDest);
+}
+const runNumber = Number(process.env.GITHUB_RUN_NUMBER || 0);
+const versionCode = runNumber > 0 ? 1000 + runNumber : 2;
+const versionName = runNumber > 0 ? `1.1.${runNumber}` : '1.1';
+
+let patchedGradle = gradle
+  .replace(/versionCode\s+\d+/, `versionCode ${versionCode}`)
+  .replace(/versionName\s+"[^"]*"/, `versionName "${versionName}"`);
+
+if (fs.existsSync(keystoreSrc)) {
+  if (!patchedGradle.includes('signingConfigs {')) {
+    const signingBlock = `    signingConfigs {
+        debug {
+            storeFile file('erp-cuba-update.p12')
+            storePassword 'erpcuba2026'
+            keyAlias 'erpcuba'
+            keyPassword 'erpcuba2026'
+        }
+    }
+`;
+    patchedGradle = patchedGradle.replace(/(\n\s*buildTypes\s*\{)/, `\n${signingBlock}$1`);
+  }
+  if (!patchedGradle.includes('signingConfig signingConfigs.debug')) {
+    patchedGradle = patchedGradle.replace(/(buildTypes\s*\{)/, `$1
+        debug {
+            signingConfig signingConfigs.debug
+        }`);
+  }
+}
+if (patchedGradle !== gradle) {
+  fs.writeFileSync(gradlePath, patchedGradle, 'utf8');
+}
+
 console.log('[patch-android] MainActivity parcheada:', path.relative(root, mainActivityPath));
 console.log('[patch-android] styles.xml y colors.xml actualizados (fondo claro, barras transparentes)');
+console.log(`[patch-android] Firma estable aplicada · versionCode ${versionCode} · versionName ${versionName}`);
