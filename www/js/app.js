@@ -87,6 +87,7 @@
     root.style.setProperty('--inset-left', px(insets.left));
     root.style.setProperty('--inset-right', px(insets.right));
     root.style.setProperty('--inset-ime', px(insets.ime));
+    if (document.body) document.body.classList.toggle('ime-open', (Number(insets.ime) || 0) > 8);
   }
   window.__erpNativeInsets = applyNativeInsets;
   function syncNativeInsets() {
@@ -166,12 +167,6 @@
     if (screen && screen.period) {
       html += `<button type="button" class="period-pill" data-action="open-period" aria-label="Cambiar periodo de análisis">${ic('calendar-days')}<span>${esc(state.period.label)}</span>${ic('chevron-down', 'chev')}</button>`;
     }
-    const cfg = state.config;
-    if (cfg) {
-      const prof = cfg.profiles && cfg.profiles[cfg.tipo_entidad];
-      const lbl = prof ? prof.label : (cfg.tipo_entidad || '');
-      html += `<span class="meta-chip">${ic('shield-check')}${esc(lbl)}${cfg.anio_fiscal ? ' · ' + esc(cfg.anio_fiscal) : ''}</span>`;
-    }
     el.innerHTML = html;
   }
 
@@ -200,6 +195,11 @@
     const screen = Screens[sub] || Screens.dashboard;
     const titleEl = document.getElementById('page-title');
     if (titleEl) titleEl.textContent = screen.title || 'ERP Cuba Pro';
+    const tabEl = document.getElementById('appbar-tab');
+    if (tabEl) {
+      const tabDef = TABS.find((t) => t.id === tab);
+      tabEl.textContent = tab === 'inicio' ? 'ERP Cuba Pro' : (tabDef ? tabDef.label : 'ERP Cuba Pro');
+    }
     renderTabs();
     renderSubtabs();
     renderMeta(screen);
@@ -258,10 +258,59 @@
       try { history.pushState({ tab, sub: nextSub }, ''); } catch (e) { /* sin history */ }
       window.scrollTo(0, 0);
     }
+    resetScrollChrome();
     render();
   }
 
+  /* ---------- Cabecera colapsable y dock auto-ocultable ---------- */
+  const CHROME = { lastY: 0, collapsed: false, dockHidden: false, raf: 0 };
+
+  function setHeaderCollapsed(on) {
+    on = !!on;
+    if (CHROME.collapsed === on) return;
+    CHROME.collapsed = on;
+    document.body.classList.toggle('hdr-collapsed', on);
+  }
+  function setDockHidden(on) {
+    on = !!on;
+    if (CHROME.dockHidden === on) return;
+    CHROME.dockHidden = on;
+    document.body.classList.toggle('dock-hidden', on);
+  }
+  function resetScrollChrome() {
+    setHeaderCollapsed(false);
+    setDockHidden(false);
+    CHROME.lastY = 0;
+  }
+  function handleScroll() {
+    if (CHROME.raf) return;
+    const step = () => {
+      CHROME.raf = 0;
+      const doc = document.documentElement;
+      const y = Math.max(0, window.scrollY || doc.scrollTop || 0);
+      const dy = y - CHROME.lastY;
+      const maxY = Math.max(0, doc.scrollHeight - window.innerHeight);
+      const nearBottom = maxY > 0 && y >= maxY - 24;
+      if (y <= 12) {
+        setHeaderCollapsed(false);
+        setDockHidden(false);
+      } else if (dy > 1.5) {
+        if (y > 24) setHeaderCollapsed(true);
+        if (y > 120 && dy > 2 && !UI.hasLayers() && !document.body.classList.contains('ime-open')) setDockHidden(true);
+      } else if (dy < -1.5) {
+        if (CHROME.collapsed && (dy < -5 || y < 40)) setHeaderCollapsed(false);
+        setDockHidden(false);
+      }
+      if (nearBottom) setDockHidden(false);
+      CHROME.lastY = y;
+    };
+    if (typeof requestAnimationFrame === 'function') CHROME.raf = requestAnimationFrame(step);
+    else step();
+  }
+  App.resetScrollChrome = resetScrollChrome;
+
   App.onLayerOpen = function () {
+    setDockHidden(false);
     try { history.pushState({ tab: state.ui.tab, sub: currentSub(), layer: true }, ''); } catch (e) { /* sin history */ }
   };
   App.onLayerClose = function () {
@@ -419,6 +468,7 @@
     });
 
     window.addEventListener('popstate', onPopState);
+    window.addEventListener('scroll', handleScroll, { passive: true });
   }
 
   /* ---------- Arranque ---------- */

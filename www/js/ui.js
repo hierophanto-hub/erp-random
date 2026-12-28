@@ -7,9 +7,139 @@
   let toastSeq = 0;
 
   /* ---------- Iconos ---------- */
-  function icons() {
+  function icons(root) {
+    try { enhanceSelects(root || document); } catch (e) { /* sin selectores */ }
     if (!window.lucide || !window.lucide.createIcons) return;
     try { lucide.createIcons(); } catch (e) { /* sin iconos */ }
+  }
+
+  /* ---------- Selector propio (evita el popup nativo de <select> en WebView) ---------- */
+  const enhancedSelects = new WeakSet();
+  const selectValueDesc = typeof HTMLSelectElement !== 'undefined'
+    ? Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')
+    : null;
+
+  function pickerLabelEl(sel) {
+    let label = null;
+    if (sel.id) {
+      try { label = document.querySelector(`label[for="${String(sel.id).replace(/["\\]/g, '\\$&')}"]`); } catch (e) { label = null; }
+    }
+    if (!label && sel.closest) {
+      const field = sel.closest('.field');
+      if (field) label = field.querySelector('label');
+    }
+    return label;
+  }
+
+  function pickerTitle(sel) {
+    if (sel.dataset && sel.dataset.pickerTitle) return sel.dataset.pickerTitle;
+    const label = pickerLabelEl(sel);
+    const txt = label ? String(label.textContent || '').replace(/\s+/g, ' ').trim() : '';
+    return txt || sel.getAttribute('aria-label') || 'Seleccionar opción';
+  }
+
+  function syncPickerTrigger(sel) {
+    const btn = sel.__pickerBtn;
+    if (!btn) return;
+    const opt = sel.options && sel.options[sel.selectedIndex] ? sel.options[sel.selectedIndex] : null;
+    const label = opt ? String(opt.textContent || opt.label || opt.value || '') : '';
+    const lab = btn.querySelector('.picker-label');
+    if (lab) lab.textContent = label || 'Seleccionar';
+    btn.disabled = !!sel.disabled;
+  }
+
+  function enhanceSelect(sel) {
+    if (!sel || sel.nodeType !== 1 || enhancedSelects.has(sel)) return;
+    if (!sel.classList || !sel.classList.contains('select')) return;
+    enhancedSelects.add(sel);
+    sel.classList.add('select-native');
+    sel.setAttribute('tabindex', '-1');
+    sel.setAttribute('aria-hidden', 'true');
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'select picker-btn';
+    btn.setAttribute('aria-haspopup', 'dialog');
+    btn.setAttribute('aria-expanded', 'false');
+    if (sel.id) btn.id = sel.id + '-picker';
+    btn.innerHTML = '<span class="picker-label"></span>';
+    if (sel.parentNode) sel.parentNode.insertBefore(btn, sel.nextSibling);
+    sel.__pickerBtn = btn;
+    syncPickerTrigger(sel);
+
+    if (selectValueDesc) {
+      try {
+        Object.defineProperty(sel, 'value', {
+          configurable: true,
+          get() { return selectValueDesc.get.call(this); },
+          set(v) { selectValueDesc.set.call(this, v); syncPickerTrigger(this); },
+        });
+      } catch (e) { /* sin override, se sincroniza con change */ }
+    }
+
+    btn.addEventListener('click', () => {
+      if (sel.disabled) return;
+      const options = Array.from(sel.options || []).map((o) => ({
+        label: o.textContent || o.value || '',
+        desc: (o.dataset && o.dataset.desc) || '',
+        value: o.value,
+      }));
+      if (!options.length) return;
+      choose({
+        title: pickerTitle(sel),
+        options,
+        current: sel.value,
+      }).then((val) => {
+        if (val == null) return;
+        if (selectValueDesc) selectValueDesc.set.call(sel, val);
+        else sel.value = val;
+        syncPickerTrigger(sel);
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      }).catch(() => {});
+    });
+    const labelEl = pickerLabelEl(sel);
+    if (labelEl) {
+      labelEl.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        if (!sel.disabled) btn.click();
+      });
+    }
+    sel.addEventListener('change', () => {
+      syncPickerTrigger(sel);
+      if (btn.isConnected && btn.parentNode) {
+        const cur = sel.value;
+        const opt = sel.options[sel.selectedIndex];
+        if (opt && opt.value !== cur) {
+          for (let i = 0; i < sel.options.length; i++) {
+            if (sel.options[i].value === cur) { sel.selectedIndex = i; break; }
+          }
+        }
+      }
+    });
+  }
+
+  function enhanceSelects(root) {
+    const scope = root && root.querySelectorAll ? root : document;
+    if (scope.matches && scope.matches('select.select:not(.select-native)')) enhanceSelect(scope);
+    if (scope.querySelectorAll) {
+      scope.querySelectorAll('select.select:not(.select-native)').forEach(enhanceSelect);
+    }
+  }
+
+  if (typeof MutationObserver !== 'undefined' && document.documentElement) {
+    try {
+      const obs = new MutationObserver((mutations) => {
+        for (const m of mutations) {
+          for (const n of m.addedNodes) {
+            if (n && n.nodeType === 1) {
+              if (n.matches && n.matches('select.select:not(.select-native)')) enhanceSelect(n);
+              if (n.querySelectorAll) n.querySelectorAll('select.select:not(.select-native)').forEach(enhanceSelect);
+            }
+          }
+        }
+      });
+      obs.observe(document.documentElement, { childList: true, subtree: true });
+    } catch (e) { /* sin observer */ }
   }
 
   /* ---------- Capas (sheets / dialogs) ---------- */
@@ -180,18 +310,29 @@
     });
   }
 
-  /* Selector de opciones (lista en bottom sheet) */
+  /* Selector de opciones (lista/radio en bottom sheet) */
   function choose(opts) {
-    const o = Object.assign({ title: 'Elegir opción', sub: '', options: [] }, opts);
+    const o = Object.assign({ title: 'Elegir opción', sub: '', options: [], current: undefined }, opts);
     return new Promise((resolve) => {
       let settled = false;
       const done = (val) => { if (settled) return; settled = true; resolve(val); };
-      const body = `<div class="sheet-stack-body">` + o.options.map((op, i) => `
-        <button type="button" class="opt-row" data-x="${i}">
-          <span class="row-ic ${op.tone || 'neutral'}">${ic(op.icon || 'circle')}</span>
-          <span class="grow"><span class="row-title">${esc(op.label)}</span>${op.desc ? `<span class="row-meta">${esc(op.desc)}</span>` : ''}</span>
-          ${ic('chevron-right', 'chev-right')}
-        </button>`).join('') + `</div>`;
+      let current = o.current;
+      if (current === undefined) {
+        const pre = o.options.find((op) => op && op.selected);
+        current = pre ? pre.value : undefined;
+      }
+      const rows = o.options.map((op, i) => {
+        const sel = current !== undefined && String(op.value) === String(current);
+        const lead = op.icon
+          ? `<span class="row-ic ${esc(op.tone || 'neutral')}">${ic(op.icon)}</span>`
+          : `<span class="opt-radio" aria-hidden="true">${sel ? ic('check') : ''}</span>`;
+        return `<button type="button" class="opt-row${sel ? ' active' : ''}" data-x="${i}" role="option" aria-selected="${sel ? 'true' : 'false'}">
+          ${lead}
+          <span class="grow opt-text"><span class="row-title">${esc(op.label)}</span>${op.desc ? `<span class="row-meta">${esc(op.desc)}</span>` : ''}</span>
+          ${sel ? ic('check-circle-2', 'opt-check') : ic('chevron-right', 'chev-right')}
+        </button>`;
+      }).join('');
+      const body = `<div class="sheet-stack-body"><div class="opt-list" role="listbox" aria-label="${esc(o.title)}">${rows}</div></div>`;
       const entry = openLayer(`
         <div class="backdrop" data-action="close-sheet"></div>
         <section class="sheet autosize" role="dialog" aria-modal="true" aria-label="${esc(o.title)}">
@@ -243,13 +384,13 @@
   }
 
   function kpi(opts) {
-    const o = Object.assign({ label: '', value: '', sub: '', icon: '', tone: 'green', span: false, valueClass: '' }, opts);
+    const o = Object.assign({ label: '', value: '', sub: '', icon: '', tone: 'green', span: false, valueClass: '', valueId: '', subId: '' }, opts);
     const v = String(o.value == null ? '' : o.value);
     const size = fitClass(v.replace(/<[^>]*>/g, ''), 9, 12);
     return `<div class="kpi tone-${o.tone}${o.span ? ' span2' : ''}">
       <div class="kpi-top">${o.icon ? `<span class="kpi-ic">${ic(o.icon)}</span>` : ''}<span class="kpi-label">${esc(o.label)}</span></div>
-      <div class="kpi-value num${size}${o.valueClass ? ' ' + o.valueClass : ''}">${v}</div>
-      ${o.sub ? `<div class="kpi-sub">${o.sub}</div>` : ''}
+      <div class="kpi-value num${size}${o.valueClass ? ' ' + o.valueClass : ''}"${o.valueId ? ` id="${o.valueId}"` : ''}>${v}</div>
+      ${o.sub ? `<div class="kpi-sub"${o.subId ? ` id="${o.subId}"` : ''}>${o.sub}</div>` : ''}
     </div>`;
   }
 
@@ -391,6 +532,7 @@
   /* ---------- Exposición ---------- */
   window.UI = {
     icons, toast, sheet, confirm: confirmDialog, prompt: promptDialog, choose, chooseSheet: choose,
+    enhanceSelects,
     kpi, badge, progress, empty, searchBox, searchEmpty, skeleton, alert: alertTone,
     backupFallback, copyText,
     fitClass,

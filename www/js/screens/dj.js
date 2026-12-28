@@ -77,8 +77,8 @@
 
     const years = [2026, 2027];
     el.innerHTML = `<div class="screen">
-      <div class="segmented scroll">
-        ${MODELS.map(([k, t1, t2, iconName]) => `<button type="button" class="${DJ.model === k ? 'active' : ''}" data-action="dj-model" data-model="${k}">${ic(iconName)} ${t1}${t2 ? ` <span class="tiny" style="opacity:.75;font-weight:600">· ${t2}</span>` : ''}</button>`).join('')}
+      <div class="segmented dj-models">
+        ${MODELS.map(([k, t1, t2, iconName]) => `<button type="button" class="${DJ.model === k ? 'active' : ''}" data-action="dj-model" data-model="${k}">${ic(iconName)}<span class="dj-m-seg"><b>${t1}</b><small>${t2}</small></span></button>`).join('')}
       </div>
 
       <div class="card tight">
@@ -94,18 +94,18 @@
             <div style="margin-top:4px">${UI.badge(DJ.model === 'SOCIOS' ? 'Socios · Dividendos' : DJ.model, 'violet', 'file-text')}</div>
           </div>
         </div>
-        <div class="toolbar-row" style="margin-top:12px">
-          <button type="button" class="btn btn-neutral btn-sm" data-action="dj-reset">${ic('rotate-ccw')} Restablecer real</button>
+        <div class="dj-actions">
+          <button type="button" class="btn btn-primary btn-sm dj-act-wide" data-action="dj-print">${ic('printer')} Imprimir / PDF</button>
           <button type="button" class="btn btn-soft btn-sm" data-action="dj-save">${ic('save')} Guardar escenario</button>
-          <button type="button" class="btn btn-primary btn-sm" data-action="dj-print">${ic('printer')} Imprimir / PDF</button>
+          <button type="button" class="btn btn-neutral btn-sm" data-action="dj-reset">${ic('rotate-ccw')} Restablecer real</button>
         </div>
       </div>
 
       ${DJ.scenarios.length ? `<div>
         <div class="tiny fw7 t-muted" style="margin-bottom:6px">Escenarios guardados</div>
-        <div class="scroll-x noscroll">
+        <div class="scenario-list">
           ${DJ.scenarios.map((sc) => `<span class="scenario-chip">
-            <button type="button" class="row-flex grow" style="gap:6px;text-align:left;color:inherit" data-action="dj-load" data-id="${sc.id}" title="Cargar escenario">${ic('folder-open')}<span>${esc(sc.nombre)}</span></button>
+            <button type="button" class="row-flex grow" style="gap:6px;text-align:left;color:inherit;min-width:0" data-action="dj-load" data-id="${sc.id}" title="Cargar escenario">${ic('folder-open')}<span>${esc(sc.nombre)}</span></button>
             <button type="button" class="x" data-action="dj-del" data-id="${sc.id}" aria-label="Eliminar escenario ${esc(sc.nombre)}">${ic('x')}</button>
           </span>`).join('')}
         </div>
@@ -121,7 +121,77 @@
   function djSet(k, v) {
     if (!DJ.sim) DJ.sim = {};
     DJ.sim[k] = v;
-    djRenderBody();
+  }
+
+  function djOutputPairs(rRes, sRes) {
+    const pairs = {
+      baseImp: [rRes.baseImp, sRes.baseImp],
+      impDet: [rRes.impDet, sRes.impDet],
+      bonif: [-rRes.bonif, -sRes.bonif],
+      saldo: [rRes.saldo, sRes.saldo],
+    };
+    if (DJ.model === 'DJ-01') pairs.ventasNetas = [rRes.ventasNetas, sRes.ventasNetas];
+    if (DJ.model === 'DJ-08') { pairs.gDed = [rRes.gDed, sRes.gDed]; pairs.ingNeto = [rRes.ingNeto, sRes.ingNeto]; }
+    return pairs;
+  }
+
+  function djTramosHtml(detalle) {
+    return detalle.map((t) => `<div class="kv">
+      <span class="k">${fmt(t.desde)} → ${t.hasta === null ? 'en adelante' : fmt(t.hasta)} <span class="badge neutral">${(t.tasa * 100).toFixed(0)}%</span></span>
+      <span class="v num">${fmt(t.impuesto)}</span>
+    </div>`).join('');
+  }
+
+  function djRefreshOutputs() {
+    const box = document.getElementById('dj-body');
+    if (!box || !DJ.prefill) return;
+    const p = DJ.prefill, mk = djModelKey(DJ.model);
+    const real = p[mk] || {}, sim = DJ.sim || {};
+    const rRes = djCompute(DJ.model, real, p);
+    const sRes = djCompute(DJ.model, sim, p);
+
+    box.querySelectorAll('[data-dj-diff]').forEach((slot) => {
+      const k = slot.dataset.djDiff;
+      const rv = Number(real[k] || 0), sv = Number(sim[k] || 0);
+      slot.innerHTML = diffSpan(sv - rv);
+    });
+
+    const pairs = djOutputPairs(rRes, sRes);
+    Object.keys(pairs).forEach((k) => {
+      const rv = pairs[k][0], sv = pairs[k][1];
+      const out = box.querySelector(`[data-dj-out="${k}"]`);
+      if (out) out.textContent = fmt(sv);
+      const dif = box.querySelector(`[data-dj-diff-out="${k}"]`);
+      if (dif) dif.innerHTML = diffSpan(sv - rv);
+      if (k === 'saldo') {
+        const row = box.querySelector('[data-dj-row-out="saldo"]');
+        if (row) {
+          row.classList.toggle('big', sv <= 0);
+          row.classList.toggle('neg', sv > 0);
+        }
+      }
+    });
+
+    const kr = document.getElementById('dj-kpi-real');
+    if (kr) {
+      kr.innerHTML = `${money(rRes.saldo)}<small>CUP</small>`;
+      kr.classList.toggle('pos', rRes.saldo < 0);
+    }
+    const ks = document.getElementById('dj-kpi-sim');
+    if (ks) {
+      ks.innerHTML = `${money(sRes.saldo)}<small>CUP</small>`;
+      ks.classList.toggle('neg', sRes.saldo > 0);
+      ks.classList.toggle('pos', sRes.saldo < 0);
+    }
+    const krSub = document.getElementById('dj-kpi-real-sub');
+    if (krSub) krSub.textContent = rRes.saldo > 0 ? 'A pagar según tus registros' : 'A favor del contribuyente';
+
+    const tramos = document.getElementById('dj-tramos');
+    if (tramos) {
+      tramos.hidden = !sRes.detalle.length;
+      const list = tramos.querySelector('.summary-list');
+      if (list) list.innerHTML = djTramosHtml(sRes.detalle);
+    }
   }
 
   function djRenderBody() {
@@ -131,19 +201,28 @@
     const rRes = djCompute(DJ.model, real, p);
     const sRes = djCompute(DJ.model, sim, p);
 
-    const editRow = (label, key, note, step) => {
+    const editRow = (label, key, note, step, unit) => {
       const rv = Number(real[key] || 0), sv = Number(sim[key] || 0), diff = sv - rv;
-      return `<div class="dj-row">
+      return `<div class="dj-row editable">
         <div class="dj-line">
           <div class="grow">
             <div class="dj-label">${label}</div>
             ${note ? `<div class="dj-note">${note}</div>` : ''}
           </div>
-          ${diffSpan(diff)}
+          <span class="dj-diff-slot" data-dj-diff="${key}">${diffSpan(diff)}</span>
         </div>
-        <div class="dj-inputs">
-          <span class="dj-real">Real (auto): <b class="num">${fmt(rv)}</b></span>
-          <input class="dj-input num" type="number" inputmode="decimal" step="${step || '100'}" data-dj-key="${key}" value="${sv}" aria-label="${esc(label)} simulado" />
+        <div class="dj-edit-grid">
+          <div class="dj-real-box">
+            <span class="dj-col-k">Real (auto)</span>
+            <span class="dj-real num">${fmt(rv)}</span>
+          </div>
+          <label class="dj-sim-box">
+            <span class="dj-col-k">Simulado · editable</span>
+            <span class="dj-input-wrap">
+              <input class="dj-input num" type="number" inputmode="decimal" step="${step || 'any'}" data-dj-key="${key}" value="${esc(String(sv))}" aria-label="${esc(label.replace(/<[^>]*>/g, ''))} simulado" />
+              <span class="dj-unit">${unit || 'CUP'}</span>
+            </span>
+          </label>
         </div>
       </div>`;
     };
@@ -152,19 +231,19 @@
       const o = opts || {};
       const diff = sv - rv;
       const cls = ['dj-row', 'calc', o.big ? 'big' : '', o.neg ? 'neg' : ''].filter(Boolean).join(' ');
-      return `<div class="${cls}">
+      return `<div class="${cls}"${o.out === 'saldo' ? ' data-dj-row-out="saldo"' : ''}>
         <div class="dj-line">
           <div class="dj-label grow">${label}</div>
-          <div class="dj-sim num">${fmt(sv)}</div>
+          <div class="dj-sim num"${o.out ? ` data-dj-out="${o.out}"` : ''}>${fmt(sv)}</div>
         </div>
         <div class="dj-values">
           <span class="k">Real (automático)</span><span class="v num">${fmt(rv)}</span>
-          <span class="k">Diferencia vs. real</span><span class="v">${diffSpan(diff)}</span>
+          <span class="k">Diferencia vs. real</span><span class="v"${o.out ? ` data-dj-diff-out="${o.out}"` : ''}>${diffSpan(diff)}</span>
         </div>
       </div>`;
     };
 
-    const saldoRow = (rv, sv) => calcRow('SALDO A PAGAR / (A FAVOR)', rv, sv, { big: sv <= 0, neg: sv > 0 });
+    const saldoRow = (rv, sv) => calcRow('SALDO A PAGAR / (A FAVOR)', rv, sv, { big: sv <= 0, neg: sv > 0, out: 'saldo' });
 
     let rowsHtml = '';
     if (DJ.model === 'DJ-01') {
@@ -174,15 +253,15 @@
         editRow('Ingresos brutos (ventas del año)', 'ingresos_brutos'),
         editRow('(−) Devoluciones / rebajas', 'devoluciones'),
         editRow('(−) Impuesto sobre ventas (10%)', 'impuesto_ventas'),
-        calcRow('= Ventas netas', rRes.ventasNetas, sRes.ventasNetas, { big: true }),
+        calcRow('= Ventas netas', rRes.ventasNetas, sRes.ventasNetas, { big: true, out: 'ventasNetas' }),
         editRow('(−) Costo de venta', 'costo_venta'),
         editRow('(−) Gastos operativos deducibles', 'gastos_deducibles', `Incluye nómina registrada: <b>${refNomina}</b>`),
         editRow('(−) Otros tributos deducibles (Territ. + FT + SS)', 'otros_tributos_ded'),
         editRow('(+) Gastos NO deducibles (ajuste fiscal)', 'gastos_no_deducibles'),
-        calcRow('= Base imponible (utilidad fiscal)', rRes.baseImp, sRes.baseImp, { big: true }),
-        editRow('Tipo impositivo (%)', 'tasa_utilidades_pct', `Ref.: MIPYME ${refMip} · CNA 25%`, '1'),
-        calcRow('= Impuesto sobre utilidades determinado', rRes.impDet, sRes.impDet, { big: true }),
-        calcRow('(−) Bonificaciones (pronto pago / electrónico)', -rRes.bonif, -sRes.bonif),
+        calcRow('= Base imponible (utilidad fiscal)', rRes.baseImp, sRes.baseImp, { big: true, out: 'baseImp' }),
+        editRow('Tipo impositivo (%)', 'tasa_utilidades_pct', `Ref.: MIPYME ${refMip} · CNA 25%`, '0.1', '%'),
+        calcRow('= Impuesto sobre utilidades determinado', rRes.impDet, sRes.impDet, { big: true, out: 'impDet' }),
+        calcRow('(−) Bonificaciones (pronto pago / electrónico)', -rRes.bonif, -sRes.bonif, { out: 'bonif' }),
         editRow('(−) Pagos a cuenta realizados', 'pagos_a_cuenta'),
         saldoRow(rRes.saldo, sRes.saldo),
       ].join('');
@@ -192,13 +271,13 @@
         editRow('Sección A · Ingresos brutos anuales', 'ingresos_brutos'),
         editRow('Gastos con justificación documental', 'gastos_justificados'),
         editRow('Gastos sin justificación (límite 20%)', 'gastos_no_justificados'),
-        calcRow('(−) Total gastos deducibles admitidos', rRes.gDed, sRes.gDed, { big: true }),
+        calcRow('(−) Total gastos deducibles admitidos', rRes.gDed, sRes.gDed, { big: true, out: 'gDed' }),
         editRow('Sección F · Tributos asociados a la actividad', 'tributos_pagados'),
-        calcRow('= Ingreso neto', rRes.ingNeto, sRes.ingNeto, { big: true }),
+        calcRow('= Ingreso neto', rRes.ingNeto, sRes.ingNeto, { big: true, out: 'ingNeto' }),
         calcRow(`(−) Mínimo exento anual (${p.anio_fiscal})`, minimo, minimo),
-        calcRow('= Base imponible (va a escala progresiva)', rRes.baseImp, sRes.baseImp, { big: true }),
-        calcRow('= Impuesto según escala (Sección G)', rRes.impDet, sRes.impDet, { big: true }),
-        calcRow('(−) Bonificaciones (pronto pago / electrónico)', -rRes.bonif, -sRes.bonif),
+        calcRow('= Base imponible (va a escala progresiva)', rRes.baseImp, sRes.baseImp, { big: true, out: 'baseImp' }),
+        calcRow('= Impuesto según escala (Sección G)', rRes.impDet, sRes.impDet, { big: true, out: 'impDet' }),
+        calcRow('(−) Bonificaciones (pronto pago / electrónico)', -rRes.bonif, -sRes.bonif, { out: 'bonif' }),
         editRow('Sección C · Pagos a cuenta (cuota 5%)', 'pagos_a_cuenta'),
         editRow('(−) Retenciones practicadas', 'retenciones'),
         saldoRow(rRes.saldo, sRes.saldo),
@@ -209,9 +288,9 @@
         editRow('Dividendos brutos percibidos', 'dividendos_brutos', `Utilidad neta ERP ref.: <b>${utilRef}</b>`),
         editRow('(−) Contribución Especial a la SS pagada', 'cess_pagada'),
         calcRow(`(−) Mínimo exento anual socios (${p.anio_fiscal})`, Number(p.minimo_exento || 0), Number(p.minimo_exento || 0)),
-        calcRow('= Base imponible', rRes.baseImp, sRes.baseImp, { big: true }),
-        calcRow('= Impuesto según escala de dividendos', rRes.impDet, sRes.impDet, { big: true }),
-        calcRow('(−) Bonificaciones (pronto pago / electrónico)', -rRes.bonif, -sRes.bonif),
+        calcRow('= Base imponible', rRes.baseImp, sRes.baseImp, { big: true, out: 'baseImp' }),
+        calcRow('= Impuesto según escala de dividendos', rRes.impDet, sRes.impDet, { big: true, out: 'impDet' }),
+        calcRow('(−) Bonificaciones (pronto pago / electrónico)', -rRes.bonif, -sRes.bonif, { out: 'bonif' }),
         editRow('(−) Retención anticipada 5%', 'retencion_anticipada'),
         saldoRow(rRes.saldo, sRes.saldo),
       ].join('');
@@ -221,15 +300,10 @@
     const onatCaja = p.referencia ? fmt(p.referencia.pagos_onat_caja) : fmt(0);
     const refTrab = p.trabajadores || [];
 
-    const escHtml = sRes.detalle.length ? `<div class="card tight">
+    const escHtml = sRes.detalle.length ? `<div class="card tight" id="dj-tramos">
       <div class="card-title" style="font-size:15px">Desglose por tramos de la escala progresiva</div>
       <div class="card-sub">Cálculo simulado · ${esc(DJ.model === 'SOCIOS' ? 'Escala de dividendos' : 'Escala DJ ' + p.anio_fiscal)}</div>
-      <div class="summary-list" style="margin-top:8px">
-        ${sRes.detalle.map((t) => `<div class="kv">
-          <span class="k">${fmt(t.desde)} → ${t.hasta === null ? 'en adelante' : fmt(t.hasta)} <span class="badge neutral">${(t.tasa * 100).toFixed(0)}%</span></span>
-          <span class="v num">${fmt(t.impuesto)}</span>
-        </div>`).join('')}
-      </div>
+      <div class="summary-list" style="margin-top:8px">${djTramosHtml(sRes.detalle)}</div>
     </div>` : '';
 
     const workersHtml = DJ.model === 'DJ-08' ? `<div class="card tight">
@@ -250,8 +324,8 @@
     const simSaldo = sRes.saldo;
     box.innerHTML = `
       <div class="kpi-grid">
-        ${UI.kpi({ label: 'Saldo real (automático)', value: `${money(rRes.saldo)}<small>CUP</small>`, sub: rRes.saldo > 0 ? 'A pagar según tus registros' : 'A favor del contribuyente', icon: 'file-check-2', tone: rRes.saldo > 0 ? 'amber' : 'green', span: true, valueClass: rRes.saldo < 0 ? 'pos' : '' })}
-        ${UI.kpi({ label: 'Saldo simulado', value: `${money(simSaldo)}<small>CUP</small>`, sub: 'Escenario editable · no altera tu contabilidad', icon: 'flask-conical', tone: 'violet', valueClass: simSaldo > 0 ? 'neg' : simSaldo < 0 ? 'pos' : '' })}
+        ${UI.kpi({ label: 'Saldo real (automático)', value: `${money(rRes.saldo)}<small>CUP</small>`, sub: rRes.saldo > 0 ? 'A pagar según tus registros' : 'A favor del contribuyente', icon: 'file-check-2', tone: rRes.saldo > 0 ? 'amber' : 'green', span: true, valueClass: rRes.saldo < 0 ? 'pos' : '', valueId: 'dj-kpi-real', subId: 'dj-kpi-real-sub' })}
+        ${UI.kpi({ label: 'Saldo simulado', value: `${money(simSaldo)}<small>CUP</small>`, sub: 'Escenario editable · no altera tu contabilidad', icon: 'flask-conical', tone: 'violet', span: true, valueClass: simSaldo > 0 ? 'neg' : simSaldo < 0 ? 'pos' : '', valueId: 'dj-kpi-sim' })}
       </div>
 
       <div class="card tight">
@@ -292,11 +366,19 @@
     `;
 
     box.querySelectorAll('[data-dj-key]').forEach((inp) => {
-      inp.addEventListener('change', () => {
-        const k = inp.dataset.djKey;
-        const v = inp.type === 'checkbox' ? inp.checked : (Number(inp.value) || 0);
-        djSet(k, v);
-      });
+      const k = inp.dataset.djKey;
+      if (inp.type === 'checkbox') {
+        inp.addEventListener('change', () => {
+          djSet(k, inp.checked);
+          djRefreshOutputs();
+        });
+      } else {
+        inp.addEventListener('input', () => {
+          const n = inp.value === '' ? 0 : Number(inp.value);
+          djSet(k, isFinite(n) ? n : 0);
+          djRefreshOutputs();
+        });
+      }
     });
     UI.icons();
   }
