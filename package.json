@@ -1,0 +1,17 @@
+{
+  "name": "erp-cuba-pro-android",
+  "version": "1.0.0",
+  "description": "ERP Cuba Pro empaquetado 100% offline para Android con Capacitor",
+  "scripts": {
+    "cap:add": "npx cap add android",
+    "cap:sync": "npx cap sync android",
+    "cap:open": "npx cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.1.2",
+    "@capacitor/core": "^6.1.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.1.2"
+  }
+}

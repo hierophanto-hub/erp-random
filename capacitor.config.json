@@ -1,0 +1,13 @@
+{
+  "appId": "cu.erpcubapro.app",
+  "appName": "ERP Cuba Pro",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#020617"
+  }
+}

@@ -1,0 +1,1053 @@
+/* ERP Cuba Pro — Motor Offline (100% local para Android Capacitor / WebView)
+ * Reemplaza las llamadas /api/* de FastAPI operando sobre localStorage
+ * con los mismos cálculos fiscales, de costos, nómina y DJ de database.py.
+ */
+(function () {
+  "use strict";
+
+  const STORE_KEY = "erp_cuba_pro_offline_v1";
+
+  const FISCAL_YEAR_RULES = {
+    2026: {
+      label: "2026 (Ley 174/2024)",
+      utilidades_mipyme: 35.0,
+      utilidades_cna: 25.0,
+      minimo_exento_anual: 39120.0,
+      tope_escala_dj: 0.50,
+    },
+    2027: {
+      label: "2027 (Reforma Ley 113)",
+      utilidades_mipyme: 30.0,
+      utilidades_cna: 25.0,
+      minimo_exento_anual: 82800.0,
+      tope_escala_dj: 0.45,
+    },
+  };
+
+  const ESCALA_DJ_TRAMOS = {
+    2026: [
+      [100000, 0.15],
+      [200000, 0.20],
+      [350000, 0.30],
+      [500000, 0.40],
+      [Infinity, 0.50],
+    ],
+    2027: [
+      [192000, 0.05],
+      [400000, 0.10],
+      [600000, 0.15],
+      [800000, 0.20],
+      [1050000, 0.25],
+      [1300000, 0.30],
+      [1600000, 0.35],
+      [2000000, 0.40],
+      [Infinity, 0.45],
+    ],
+  };
+
+  const ESCALA_DIVIDENDOS = [
+    [75000, 0.03],
+    [150000, 0.05],
+    [250000, 0.10],
+    [350000, 0.15],
+    [null, 0.20],
+  ];
+
+  function clone(obj) {
+    return JSON.parse(JSON.stringify(obj));
+  }
+
+  function loadDB() {
+    try {
+      const raw = localStorage.getItem(STORE_KEY);
+      if (raw) return JSON.parse(raw);
+    } catch (_) {}
+    const fresh = clone(window.ERP_SEED_DATA || {});
+    saveDB(fresh);
+    return fresh;
+  }
+
+  let DB = null;
+
+  function saveDB(db) {
+    DB = db || DB;
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify(DB));
+    } catch (e) {
+      console.error("Error guardando datos locales:", e);
+    }
+  }
+
+  DB = loadDB();
+
+  function nextId(arr) {
+    let m = 0;
+    for (const r of arr || []) if (Number(r.id) > m) m = Number(r.id);
+    return m + 1;
+  }
+
+  function todayIso() {
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  }
+
+  function normDate(s) {
+    if (!s || !/^\d{4}-\d{2}-\d{2}$/.test(String(s).trim())) return null;
+    return String(s).trim();
+  }
+
+  function normMedio(v) {
+    if (!v) return null;
+    const u = String(v).trim().toUpperCase();
+    if (u === "EFECTIVO" || u === "CAJA") return "EFECTIVO";
+    if (u === "BANCO_FISCAL" || u === "BANCO" || u === "TRANSFERENCIA") return "BANCO_FISCAL";
+    return null;
+  }
+
+  function medioFromMetodo(metodo) {
+    const m = String(metodo || "").toLowerCase();
+    return m.includes("efectivo") ? "EFECTIVO" : "BANCO_FISCAL";
+  }
+
+  function inRange(f, start, end) {
+    if (!f) return false;
+    if (start && f < start) return false;
+    if (end && f > end) return false;
+    return true;
+  }
+
+  function yrKey(y) {
+    return Number(y) >= 2027 ? 2027 : 2026;
+  }
+
+  function getEmp() {
+    const e = DB.empresa_config[0] || {
+      id: 1,
+      tipo_entidad: "MIPYME",
+      nombre: "ERP Cuba Pro",
+      nit: "",
+      moneda: "CUP",
+      margen_max_legal: 30,
+      umbral_doc_gastos: 80,
+      saldo_inicial_caja: 0,
+      saldo_inicial_banco: 0,
+      base_cess: 0,
+      anio_fiscal: 2026,
+      tasa_cambio_usd: 0,
+      descap_aviso_pct: 1.0,
+      descap_alerta_pct: 3.0,
+      descap_ganancia_pct: 25.0,
+    };
+    e.anio_fiscal = Number(e.anio_fiscal || 2026);
+    e.tasa_cambio_usd = Number(e.tasa_cambio_usd || 0);
+    e.descap_aviso_pct = e.descap_aviso_pct != null ? Number(e.descap_aviso_pct) : 1.0;
+    e.descap_alerta_pct = e.descap_alerta_pct != null ? Number(e.descap_alerta_pct) : 3.0;
+    e.descap_ganancia_pct = e.descap_ganancia_pct != null ? Number(e.descap_ganancia_pct) : 25.0;
+    return e;
+  }
+
+  function buildTaxProfiles(year) {
+    const yk = yrKey(year);
+    const rules = FISCAL_YEAR_RULES[yk];
+    return {
+      MIPYME: {
+        label: `MIPYME (${rules.utilidades_mipyme}% Util.)`,
+        margen_max_legal: 30,
+        taxes: [
+          { codigo: "VENTAS", nombre: "Imp. sobre Ventas / Servicios", activo: 1, tasa_pct: 10.0, base_calculo: "VENTAS", frecuencia: "Mensual" },
+          { codigo: "TERRITORIAL", nombre: "Contribución Territorial", activo: 1, tasa_pct: 1.0, base_calculo: "VENTAS", frecuencia: "Mensual" },
+          { codigo: "UTILIDADES", nombre: `Imp. sobre Utilidades (${yk})`, activo: 1, tasa_pct: rules.utilidades_mipyme, base_calculo: "UTILIDAD", frecuencia: "Anual (provisión)" },
+          { codigo: "ING_PERS_CUENTA", nombre: "Pago a cuenta Ing. Personales", activo: 0, tasa_pct: 5.0, base_calculo: "VENTAS", frecuencia: "Mensual" },
+          { codigo: "FUERZA_TRAB", nombre: "Imp. Fuerza de Trabajo", activo: 1, tasa_pct: 5.0, base_calculo: "NOMINA", frecuencia: "Mensual" },
+          { codigo: "SEG_SOCIAL", nombre: "Contribución Seg. Social", activo: 1, tasa_pct: 14.0, base_calculo: "NOMINA", frecuencia: "Mensual" },
+        ],
+      },
+      CNA: {
+        label: "CNA (25% Util.)",
+        margen_max_legal: 30,
+        taxes: [
+          { codigo: "VENTAS", nombre: "Imp. sobre Ventas / Servicios", activo: 1, tasa_pct: 10.0, base_calculo: "VENTAS", frecuencia: "Mensual" },
+          { codigo: "TERRITORIAL", nombre: "Contribución Territorial", activo: 1, tasa_pct: 1.0, base_calculo: "VENTAS", frecuencia: "Mensual" },
+          { codigo: "UTILIDADES", nombre: `Imp. sobre Utilidades CNA (${yk})`, activo: 1, tasa_pct: 25.0, base_calculo: "UTILIDAD", frecuencia: "Anual (provisión)" },
+          { codigo: "ING_PERS_CUENTA", nombre: "Pago a cuenta Ing. Personales", activo: 0, tasa_pct: 5.0, base_calculo: "VENTAS", frecuencia: "Mensual" },
+          { codigo: "FUERZA_TRAB", nombre: "Imp. Fuerza de Trabajo", activo: 1, tasa_pct: 5.0, base_calculo: "NOMINA", frecuencia: "Mensual" },
+          { codigo: "SEG_SOCIAL", nombre: "Contribución Seg. Social", activo: 1, tasa_pct: 14.0, base_calculo: "NOMINA", frecuencia: "Mensual" },
+        ],
+      },
+      TCP_GENERAL: {
+        label: "TCP Régimen General",
+        margen_max_legal: 30,
+        taxes: [
+          { codigo: "VENTAS", nombre: "Imp. sobre Ventas / Servicios", activo: 1, tasa_pct: 10.0, base_calculo: "VENTAS", frecuencia: "Mensual" },
+          { codigo: "TERRITORIAL", nombre: "Contribución Territorial", activo: 0, tasa_pct: 0.0, base_calculo: "VENTAS", frecuencia: "Mensual" },
+          { codigo: "UTILIDADES", nombre: `Liquidación anual DJ (escala progresiva, tope ${Math.round(rules.tope_escala_dj * 100)}%)`, activo: 1, tasa_pct: 25.0, base_calculo: "UTILIDAD", frecuencia: "Anual (provisión)" },
+          { codigo: "ING_PERS_CUENTA", nombre: "Pago a cuenta Ing. Personales", activo: 1, tasa_pct: 5.0, base_calculo: "VENTAS", frecuencia: "Mensual" },
+          { codigo: "FUERZA_TRAB", nombre: "Imp. Fuerza de Trabajo", activo: 1, tasa_pct: 5.0, base_calculo: "NOMINA", frecuencia: "Mensual" },
+          { codigo: "SEG_SOCIAL", nombre: "Contribución Seg. Social", activo: 0, tasa_pct: 0.0, base_calculo: "NOMINA", frecuencia: "Mensual" },
+        ],
+      },
+      TCP_SIMPLIFICADO: {
+        label: "TCP Simplificado",
+        margen_max_legal: 30,
+        taxes: [
+          { codigo: "VENTAS", nombre: "Imp. sobre Ventas / Servicios", activo: 0, tasa_pct: 0.0, base_calculo: "VENTAS", frecuencia: "Mensual" },
+          { codigo: "TERRITORIAL", nombre: "Contribución Territorial", activo: 0, tasa_pct: 0.0, base_calculo: "VENTAS", frecuencia: "Mensual" },
+          { codigo: "UTILIDADES", nombre: "Cuota Consolidada Simplificada (verificar res. MFP)", activo: 1, tasa_pct: 20.0, base_calculo: "VENTAS_EXENTO", frecuencia: "Mensual" },
+          { codigo: "ING_PERS_CUENTA", nombre: "Pago a cuenta Ing. Personales", activo: 0, tasa_pct: 0.0, base_calculo: "VENTAS", frecuencia: "Mensual" },
+          { codigo: "FUERZA_TRAB", nombre: "Imp. Fuerza de Trabajo", activo: 0, tasa_pct: 0.0, base_calculo: "NOMINA", frecuencia: "Mensual" },
+          { codigo: "SEG_SOCIAL", nombre: "Contribución Seg. Social", activo: 0, tasa_pct: 0.0, base_calculo: "NOMINA", frecuencia: "Mensual" },
+        ],
+      },
+    };
+  }
+
+  function getTaxesForYear(y) {
+    const yk = yrKey(y);
+    const list = (DB.impuestos_config_anual || []).filter((r) => Number(r.anio) === yk);
+    const src = list.length ? list : DB.impuestos_config || [];
+    const out = {};
+    for (const r of src) if (r.activo) out[r.codigo] = r;
+    return out;
+  }
+
+  function getConfig() {
+    const emp = clone(getEmp());
+    const profiles = buildTaxProfiles(emp.anio_fiscal);
+    emp.taxes = clone(DB.impuestos_config || []);
+    emp.fiscal_rules = FISCAL_YEAR_RULES[yrKey(emp.anio_fiscal)];
+    emp.profiles = {};
+    for (const k of Object.keys(profiles)) {
+      emp.profiles[k] = { label: profiles[k].label, margen_max_legal: profiles[k].margen_max_legal };
+    }
+    emp.fiscal_years = { 2026: FISCAL_YEAR_RULES[2026], 2027: FISCAL_YEAR_RULES[2027] };
+    return emp;
+  }
+
+  function escalaDj(base, year) {
+    const b = Math.max(0, Number(base || 0));
+    const tramos = ESCALA_DJ_TRAMOS[yrKey(year)];
+    let prev = 0, total = 0;
+    for (const [lim, rt] of tramos) {
+      if (b <= prev) break;
+      total += (Math.min(b, lim) - prev) * rt;
+      prev = lim;
+    }
+    return total;
+  }
+
+  function getLandedBreakdown(sku) {
+    const rows = (DB.compras || [])
+      .filter((c) => c.sku === sku)
+      .sort((a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : a.id - b.id));
+    if (!rows.length) {
+      return { avg_buy: 0, avg_freight: 0, landed: 0, last_buy: 0, last_freight: 0, last_landed: 0 };
+    }
+    let qty = 0, sumBuy = 0, sumFr = 0;
+    for (const r of rows) {
+      const q = Number(r.cantidad || 0);
+      qty += q;
+      sumBuy += q * Number(r.costo_unitario || 0);
+      sumFr += q * Number(r.flete_asignado || 0);
+    }
+    const last = rows[rows.length - 1];
+    const lb = Number(last.costo_unitario || 0);
+    const lf = Number(last.flete_asignado || 0);
+    const ab = qty > 0 ? sumBuy / qty : 0;
+    const af = qty > 0 ? sumFr / qty : 0;
+    return {
+      avg_buy: ab,
+      avg_freight: af,
+      landed: ab + af,
+      last_buy: lb,
+      last_freight: lf,
+      last_landed: lb + lf,
+    };
+  }
+
+  function recalcAllProducts() {
+    const d90 = new Date();
+    d90.setDate(d90.getDate() - 90);
+    const cut90 = d90.toISOString().slice(0, 10);
+    for (const p of DB.productos || []) {
+      const lc = getLandedBreakdown(p.sku);
+      p.costo_promedio = Number(lc.landed.toFixed(4));
+      const v90 = (DB.ventas || [])
+        .filter((v) => v.sku === p.sku && v.fecha >= cut90)
+        .reduce((s, v) => s + Number(v.cantidad || 0), 0);
+      const st = Number(p.stock_actual || 0);
+      if (st <= 0 && v90 > 0) {
+        p.rotacion_anual = -1.0;
+        p.dias_inventario = 0.0;
+      } else if (st > 0 && v90 > 0) {
+        const ann = (v90 / 90) * 365;
+        p.rotacion_anual = Number((ann / st).toFixed(2));
+        p.dias_inventario = Number((365 / p.rotacion_anual).toFixed(1));
+      } else {
+        p.rotacion_anual = 0.0;
+        p.dias_inventario = 0.0;
+      }
+    }
+  }
+
+  function recalcRfm() {
+    for (const c of DB.clientes || []) {
+      const vs = (DB.ventas || []).filter((v) => v.cliente === c.nombre);
+      const total = vs.reduce((s, v) => s + Number(v.cantidad || 0) * Number(v.precio_unitario || 0), 0);
+      const porCobrar = vs
+        .filter((v) => v.estado_pago === "Pendiente")
+        .reduce((s, v) => s + Number(v.cantidad || 0) * Number(v.precio_unitario || 0), 0);
+      c.total_compras = Number(total.toFixed(2));
+      c.por_cobrar = Number(porCobrar.toFixed(2));
+      c.segmento_rfm = total >= 150000 ? "VIP" : vs.length >= 6 ? "Frecuente" : vs.length >= 2 ? "Regular" : "Nuevo";
+    }
+  }
+
+  function calcTaxes(ventas, utilOp, nomina, start, end, gastosNoDed) {
+    const emp = getEmp();
+    const yk = yrKey(end ? Number(end.slice(0, 4)) : emp.anio_fiscal);
+    const act = getTaxesForYear(yk);
+    const rate = (c) => (act[c] ? Number(act[c].tasa_pct || 0) / 100 : 0);
+    const impVentas = ventas * rate("VENTAS");
+    const territorial = ventas * rate("TERRITORIAL");
+    const ingPersCuenta = ventas * rate("ING_PERS_CUENTA");
+    const fuerzaTrab = nomina * rate("FUERZA_TRAB");
+    const segSocial = nomina * rate("SEG_SOCIAL");
+    const u = act.UTILIDADES;
+    let impUtil = 0;
+    const baseUtil = Math.max(0, utilOp + Number(gastosNoDed || 0));
+    if (u) {
+      if (u.base_calculo === "VENTAS_EXENTO") {
+        let meses = 12;
+        if (start && end) {
+          const d1 = new Date(start + "T00:00:00"), d2 = new Date(end + "T00:00:00");
+          meses = Math.max(1, Math.round((d2 - d1) / (86400000 * 30.4)));
+        }
+        impUtil = Math.max(0, ventas - 3260 * meses) * (Number(u.tasa_pct || 0) / 100);
+      } else if (emp.tipo_entidad === "TCP_GENERAL") {
+        const minEx = FISCAL_YEAR_RULES[yk].minimo_exento_anual;
+        impUtil = escalaDj(Math.max(0, baseUtil - minEx), yk);
+      } else {
+        impUtil = baseUtil * (Number(u.tasa_pct || 0) / 100);
+      }
+    }
+    const cess = emp.tipo_entidad.startsWith("TCP") ? Number(emp.base_cess || 0) * 0.20 * 12 : 0;
+    const total = impVentas + territorial + ingPersCuenta + fuerzaTrab + segSocial + impUtil + cess;
+    return {
+      ventas: impVentas,
+      territorial,
+      ing_pers_cuenta: ingPersCuenta,
+      fuerza_trabajo: fuerzaTrab,
+      seg_social: segSocial,
+      utilidades: impUtil,
+      cess,
+      total,
+    };
+  }
+
+  function periodFinancials(start, end) {
+    const vs = (DB.ventas || []).filter((v) => inRange(v.fecha, start, end));
+    const gs = (DB.gastos || []).filter((g) => inRange(g.fecha, start, end));
+    const ventas = vs.reduce((s, v) => s + Number(v.cantidad || 0) * Number(v.precio_unitario || 0), 0);
+    const costo = vs.reduce((s, v) => s + Number(v.cantidad || 0) * Number(v.costo_historico || 0), 0);
+    const utilBruta = ventas - costo;
+    const gFijos = gs.filter((g) => g.tipo === "Fijo").reduce((s, g) => s + Number(g.monto || 0), 0);
+    const gVar = gs.filter((g) => g.tipo !== "Fijo").reduce((s, g) => s + Number(g.monto || 0), 0);
+    const gTot = gFijos + gVar;
+    const gDoc = gs.filter((g) => g.documentado).reduce((s, g) => s + Number(g.monto || 0), 0);
+    const gNoDed = gs.filter((g) => g.deducible === 0 || g.deducible === false).reduce((s, g) => s + Number(g.monto || 0), 0);
+    const nomina = (DB.nominas || []).filter((n) => inRange(n.fecha_pago, start, end)).reduce((s, n) => s + Number(n.salario_bruto || 0), 0);
+    const utilOp = utilBruta - gTot;
+    const taxes = calcTaxes(ventas, utilOp, nomina, start, end, gNoDed);
+    const utilAntesImpUtil = utilBruta - gTot - (taxes.ventas + taxes.territorial + taxes.fuerza_trabajo + taxes.seg_social);
+    const utilNeta = utilOp - taxes.total;
+    const margenBruto = ventas > 0 ? (utilBruta / ventas) * 100 : 0;
+
+    // Punto de equilibrio
+    const emp = getEmp();
+    const yk = yrKey(end ? Number(end.slice(0, 4)) : emp.anio_fiscal);
+    const act = getTaxesForYear(yk);
+    const rate = (c) => (act[c] ? Number(act[c].tasa_pct || 0) / 100 : 0);
+    let tVentas = rate("VENTAS") + rate("TERRITORIAL") + rate("ING_PERS_CUENTA");
+    if (act.UTILIDADES && act.UTILIDADES.base_calculo === "VENTAS_EXENTO") tVentas += Number(act.UTILIDADES.tasa_pct || 0) / 100;
+    const ratioCV = ventas > 0 ? (costo + gVar) / ventas : 0.6;
+    const den = 1 - ratioCV - tVentas;
+    const ptoEq = den > 0 ? gFijos / den : 0;
+
+    const porCobrar = (DB.ventas || [])
+      .filter((v) => v.estado_pago === "Pendiente")
+      .reduce((s, v) => s + Number(v.cantidad || 0) * Number(v.precio_unitario || 0), 0);
+    const onatPagado = (DB.movimientos_caja || [])
+      .filter((m) => m.es_onat && inRange(m.fecha, start, end))
+      .reduce((s, m) => s + Number(m.monto || 0), 0);
+
+    return {
+      ventas,
+      costo_ventas: costo,
+      util_bruta: utilBruta,
+      g_fijos: gFijos,
+      g_var: gVar,
+      g_tot: gTot,
+      util_op: utilOp,
+      taxes,
+      util_antes_imp_util: utilAntesImpUtil,
+      util_neta: utilNeta,
+      margen_bruto: Number(margenBruto.toFixed(2)),
+      pto_eq: Number(ptoEq.toFixed(2)),
+      por_cobrar: Number(porCobrar.toFixed(2)),
+      doc_pct: gTot > 0 ? Number(((gDoc / gTot) * 100).toFixed(1)) : 100.0,
+      num_ventas: vs.length,
+      por_pagar_onat: Math.max(0, taxes.total - onatPagado),
+      onat_pagado: onatPagado,
+    };
+  }
+
+  function calcCashflow(start, end, medioFilter) {
+    const emp = getEmp();
+    const mf = (medioFilter || "ALL").toUpperCase();
+    const sCaja = Number(emp.saldo_inicial_caja || 0);
+    const sBanco = Number(emp.saldo_inicial_banco || 0);
+    const saldoInicial = mf === "EFECTIVO" ? sCaja : mf === "BANCO_FISCAL" ? sBanco : sCaja + sBanco;
+
+    const movs = [];
+    for (const v of DB.ventas || []) {
+      if (v.estado_pago !== "Pagado") continue;
+      const f = v.fecha_pago || v.fecha;
+      const m = normMedio(v.medio_pago) || medioFromMetodo(v.metodo_pago);
+      if (mf !== "ALL" && m !== mf) continue;
+      movs.push({ fecha: f, concepto: `Venta: ${v.cliente || "Público"}`, tipo: "INGRESO", actividad_ncc2: "OPERACION", medio: m, monto: Number(v.cantidad) * Number(v.precio_unitario), es_onat: 0 });
+    }
+    for (const c of DB.compras || []) {
+      if ((c.estado_pago || "Pagado") !== "Pagado") continue;
+      const f = c.fecha_pago || c.fecha;
+      const m = normMedio(c.medio_pago) || "BANCO_FISCAL";
+      if (mf !== "ALL" && m !== mf) continue;
+      const tot = Number(c.cantidad) * (Number(c.costo_unitario) + Number(c.flete_asignado || 0));
+      movs.push({ fecha: f, concepto: `Compra fac. ${c.factura}`, tipo: "EGRESO", actividad_ncc2: "OPERACION", medio: m, monto: tot, es_onat: 0 });
+    }
+    for (const g of DB.gastos || []) {
+      const m = normMedio(g.medio_pago) || "EFECTIVO";
+      if (mf !== "ALL" && m !== mf) continue;
+      movs.push({ fecha: g.fecha, concepto: `Gasto: ${g.categoria}`, tipo: "EGRESO", actividad_ncc2: "OPERACION", medio: m, monto: Number(g.monto), es_onat: 0 });
+    }
+    for (const mc of DB.movimientos_caja || []) {
+      const m = normMedio(mc.medio) || "BANCO_FISCAL";
+      if (mf !== "ALL" && m !== mf) continue;
+      movs.push({ id: mc.id, fecha: mc.fecha, concepto: mc.concepto, tipo: mc.tipo, actividad_ncc2: mc.actividad_ncc2 || "OPERACION", medio: m, monto: Number(mc.monto), es_onat: mc.es_onat || 0, manual: true });
+    }
+
+    const inPeriod = movs.filter((m) => inRange(m.fecha, start, end)).sort((a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0));
+    const ingresos = inPeriod.filter((m) => m.tipo === "INGRESO").reduce((s, m) => s + m.monto, 0);
+    const egresos = inPeriod.filter((m) => m.tipo === "EGRESO").reduce((s, m) => s + m.monto, 0);
+    const saldoFinal = saldoInicial + ingresos - egresos;
+
+    const pf = periodFinancials(start, end);
+    const reservaOnat = pf.por_pagar_onat;
+    const efectivoLibre = mf === "ALL" ? saldoFinal - reservaOnat : null;
+
+    const ncc = { operacion: { ingresos: 0, egresos: 0, neto: 0 }, inversion: { ingresos: 0, egresos: 0, neto: 0 }, financiamiento: { ingresos: 0, egresos: 0, neto: 0 } };
+    for (const m of inPeriod) {
+      const k = (m.actividad_ncc2 || "OPERACION").toLowerCase().startsWith("inv") ? "inversion" : (m.actividad_ncc2 || "").toLowerCase().startsWith("fin") ? "financiamiento" : "operacion";
+      if (m.tipo === "INGRESO") ncc[k].ingresos += m.monto;
+      else ncc[k].egresos += m.monto;
+      ncc[k].neto = ncc[k].ingresos - ncc[k].egresos;
+    }
+
+    return {
+      saldo_inicial: saldoInicial,
+      ingresos_totales: ingresos,
+      egresos_totales: egresos,
+      saldo_final: saldoFinal,
+      reserva_onat: reservaOnat,
+      efectivo_libre: efectivoLibre,
+      movimientos: inPeriod,
+      ncc2: ncc,
+    };
+  }
+
+  function calcNominaLine(bruto, tipoEntidad, periodicidad) {
+    const b = Math.max(0, Number(bruto || 0));
+    const factor = { Diario: 24, Semanal: 4.3333, Quincenal: 2, Mensual: 1 }[periodicidad] || 1;
+    const eq = b * factor;
+    let retMes = 0;
+    if (eq > 3260) retMes += (Math.min(eq, 9510) - 3260) * 0.03;
+    if (eq > 9510) retMes += (eq - 9510) * 0.05;
+    const ret = Number((retMes / factor).toFixed(2));
+    const ft = Number((b * 0.05).toFixed(2));
+    const ss = tipoEntidad === "MIPYME" || tipoEntidad === "CNA" ? Number((b * 0.14).toFixed(2)) : 0;
+    const vac = Number((b / 11).toFixed(2));
+    return {
+      salario_bruto: Number(b.toFixed(2)),
+      retencion_ip: ret,
+      fuerza_trabajo: ft,
+      seg_social: ss,
+      prov_vacaciones: vac,
+      salario_neto: Number((b - ret).toFixed(2)),
+      costo_total_empleador: Number((b + ft + ss).toFixed(2)),
+    };
+  }
+
+  function jsonResp(data, status) {
+    return new Response(JSON.stringify(data), {
+      status: status || 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+
+  function errResp(detail, status) {
+    return jsonResp({ detail }, status || 400);
+  }
+
+  async function handleApi(urlStr, opts) {
+    const u = new URL(urlStr, "http://offline.local");
+    const p = u.pathname;
+    const method = ((opts && opts.method) || "GET").toUpperCase();
+    let body = null;
+    if (opts && opts.body) {
+      try { body = JSON.parse(opts.body); } catch (_) { body = {}; }
+    }
+    const q = (k) => u.searchParams.get(k);
+
+    // CONFIG
+    if (p === "/api/config" && method === "GET") return jsonResp(getConfig());
+    if (p.startsWith("/api/config/profile/") && method === "POST") {
+      const k = decodeURIComponent(p.split("/").pop());
+      const emp = getEmp();
+      const prof = buildTaxProfiles(emp.anio_fiscal)[k];
+      if (!prof) return errResp("Perfil inválido", 400);
+      emp.tipo_entidad = k;
+      emp.margen_max_legal = prof.margen_max_legal;
+      DB.impuestos_config = clone(prof.taxes);
+      DB.impuestos_config_anual = (DB.impuestos_config_anual || []).filter((r) => Number(r.anio) !== yrKey(emp.anio_fiscal));
+      for (const t of prof.taxes) DB.impuestos_config_anual.push({ anio: yrKey(emp.anio_fiscal), ...t });
+      saveDB();
+      return jsonResp(getConfig());
+    }
+    if (p.startsWith("/api/config/year/") && method === "POST") {
+      const yr = yrKey(p.split("/").pop());
+      const emp = getEmp();
+      emp.anio_fiscal = yr;
+      const saved = (DB.impuestos_config_anual || []).filter((r) => Number(r.anio) === yr);
+      if (saved.length) DB.impuestos_config = clone(saved);
+      else {
+        const prof = buildTaxProfiles(yr)[emp.tipo_entidad] || buildTaxProfiles(yr).MIPYME;
+        DB.impuestos_config = clone(prof.taxes);
+        for (const t of prof.taxes) DB.impuestos_config_anual.push({ anio: yr, ...t });
+      }
+      saveDB();
+      return jsonResp(getConfig());
+    }
+    if (p === "/api/config" && method === "PUT") {
+      const emp = getEmp();
+      for (const k of ["nombre", "nit", "margen_max_legal", "umbral_doc_gastos", "saldo_inicial_caja", "saldo_inicial_banco", "base_cess", "tasa_cambio_usd", "descap_aviso_pct", "descap_alerta_pct", "descap_ganancia_pct"]) {
+        if (body[k] !== undefined && body[k] !== null) emp[k] = body[k];
+      }
+      if (Array.isArray(body.taxes)) {
+        const yr = yrKey(emp.anio_fiscal);
+        for (const t of body.taxes) {
+          const row = (DB.impuestos_config || []).find((x) => x.codigo === t.codigo);
+          if (row) { row.activo = t.activo ? 1 : 0; row.tasa_pct = Number(t.tasa_pct); }
+          const arow = (DB.impuestos_config_anual || []).find((x) => Number(x.anio) === yr && x.codigo === t.codigo);
+          if (arow) { arow.activo = t.activo ? 1 : 0; arow.tasa_pct = Number(t.tasa_pct); }
+        }
+      }
+      saveDB();
+      return jsonResp(getConfig());
+    }
+
+    // PRODUCTS
+    if (p === "/api/products" && method === "GET") {
+      recalcAllProducts();
+      return jsonResp((DB.productos || []).filter((x) => (x.activo ?? 1) === 1).sort((a, b) => a.nombre.localeCompare(b.nombre)));
+    }
+    if (p === "/api/products" && method === "POST") {
+      const sku = String(body.sku || "").trim();
+      if (!sku) return errResp("SKU obligatorio");
+      if ((DB.productos || []).some((x) => x.sku === sku && (x.activo ?? 1) === 1)) return errResp("SKU ya existe", 409);
+      const st = Number(body.stock_actual || 0);
+      const ci = Number(body.costo_inicial || 0);
+      if (st > 0 && ci <= 0) return errResp("Para stock inicial mayor que 0 debes indicar un costo inicial positivo.");
+      DB.productos.push({ sku, nombre: body.nombre, categoria: body.categoria || "General", unidad: body.unidad || "Unidad", precio_sugerido: Number(body.precio_sugerido || 0), stock_actual: st, stock_min: Number(body.stock_min || 0), costo_promedio: ci, rotacion_anual: 0, dias_inventario: 0, activo: 1 });
+      if (st > 0) {
+        DB.compras.push({ id: nextId(DB.compras), fecha: todayIso(), factura: "APERTURA", sku, cantidad: st, costo_unitario: ci, flete_asignado: 0, flete_criterio: "VALOR", estado_pago: "Pagado", medio_pago: "BANCO_FISCAL", fecha_pago: todayIso(), documentado: 1 });
+      }
+      recalcAllProducts();
+      saveDB();
+      return jsonResp({ ok: true, sku });
+    }
+    if (p.startsWith("/api/products/") && (method === "PUT" || method === "DELETE")) {
+      const sku = decodeURIComponent(p.slice("/api/products/".length));
+      const prod = (DB.productos || []).find((x) => x.sku === sku);
+      if (!prod) return errResp("Producto no encontrado", 404);
+      if (method === "DELETE") { prod.activo = 0; saveDB(); return jsonResp({ ok: true }); }
+      Object.assign(prod, { nombre: body.nombre ?? prod.nombre, categoria: body.categoria ?? prod.categoria, unidad: body.unidad ?? prod.unidad, precio_sugerido: Number(body.precio_sugerido ?? prod.precio_sugerido), stock_min: Number(body.stock_min ?? prod.stock_min) });
+      saveDB();
+      return jsonResp({ ok: true });
+    }
+
+    // SALES
+    if (p === "/api/sales" && method === "GET") {
+      const s = q("start"), e = q("end"), est = q("estado");
+      const pmap = Object.fromEntries((DB.productos || []).map((x) => [x.sku, x.nombre]));
+      const rows = (DB.ventas || [])
+        .filter((v) => inRange(v.fecha, s, e) && (!est || est === "ALL" || v.estado_pago === est))
+        .map((v) => ({ ...v, producto_nombre: pmap[v.sku] || v.sku, total: Number(v.cantidad) * Number(v.precio_unitario), utilidad: Number(v.cantidad) * (Number(v.precio_unitario) - Number(v.costo_historico || 0)) }))
+        .sort((a, b) => (a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : b.id - a.id));
+      return jsonResp(rows);
+    }
+    if (p === "/api/sales" && method === "POST") {
+      const fecha = normDate(body.fecha);
+      if (!fecha) return errResp("Fecha inválida (YYYY-MM-DD)");
+      const prod = (DB.productos || []).find((x) => x.sku === body.sku);
+      if (!prod) return errResp("Producto no encontrado", 404);
+      const qty = Number(body.cantidad || 0);
+      if (qty <= 0 || qty > Number(prod.stock_actual || 0)) return errResp(`Stock insuficiente (${prod.stock_actual} disponibles)`);
+      const lc = getLandedBreakdown(body.sku);
+      const met = body.metodo_pago || "Efectivo";
+      const esCred = met.toLowerCase().includes("cred") || met.toLowerCase().includes("créd");
+      const estado = esCred ? "Pendiente" : (body.estado_pago || "Pagado");
+      const mp = normMedio(body.medio_pago) || medioFromMetodo(met);
+      const id = nextId(DB.ventas);
+      DB.ventas.push({ id, fecha, sku: body.sku, cantidad: qty, precio_unitario: Number(body.precio_unitario), costo_historico: lc.landed, cliente: (body.cliente || "Público General").trim(), metodo_pago: met, estado_pago: estado, medio_pago: mp, fecha_pago: estado === "Pagado" ? fecha : null });
+      prod.stock_actual = Number(prod.stock_actual || 0) - qty;
+      recalcAllProducts(); recalcRfm(); saveDB();
+      return jsonResp({ ok: true, id, estado_pago: estado });
+    }
+    if (p.match(/^\/api\/sales\/\d+\/pay$/) && method === "PATCH") {
+      const id = Number(p.split("/")[3]);
+      const v = (DB.ventas || []).find((x) => Number(x.id) === id);
+      if (!v) return errResp("Venta no encontrada", 404);
+      v.estado_pago = "Pagado";
+      v.fecha_pago = (body && body.fecha_pago ? normDate(body.fecha_pago) : null) || todayIso();
+      if (body && body.medio_pago) v.medio_pago = normMedio(body.medio_pago) || v.medio_pago;
+      saveDB();
+      return jsonResp({ ok: true, fecha_pago: v.fecha_pago, medio_pago: v.medio_pago });
+    }
+    if (p.match(/^\/api\/sales\/\d+$/) && method === "DELETE") {
+      const id = Number(p.split("/")[3]);
+      const idx = (DB.ventas || []).findIndex((x) => Number(x.id) === id);
+      if (idx < 0) return errResp("Venta no encontrada", 404);
+      const v = DB.ventas[idx];
+      const prod = (DB.productos || []).find((x) => x.sku === v.sku);
+      if (prod) prod.stock_actual = Number(prod.stock_actual || 0) + Number(v.cantidad || 0);
+      DB.ventas.splice(idx, 1);
+      recalcAllProducts(); recalcRfm(); saveDB();
+      return jsonResp({ ok: true });
+    }
+
+    // PURCHASES
+    if (p === "/api/purchases" && method === "GET") {
+      const s = q("start"), e = q("end");
+      const pmap = Object.fromEntries((DB.productos || []).map((x) => [x.sku, x.nombre]));
+      const rows = (DB.compras || [])
+        .filter((c) => inRange(c.fecha, s, e))
+        .map((c) => ({ ...c, producto_nombre: pmap[c.sku] || c.sku, costo_landed: Number(c.costo_unitario) + Number(c.flete_asignado || 0) }))
+        .sort((a, b) => (a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : b.id - a.id));
+      return jsonResp(rows);
+    }
+    if (p === "/api/purchases" && method === "POST") {
+      const fecha = normDate(body.fecha);
+      if (!fecha) return errResp("Fecha inválida");
+      const prod = (DB.productos || []).find((x) => x.sku === body.sku);
+      if (!prod) return errResp("Producto no encontrado", 404);
+      const qty = Number(body.cantidad || 0);
+      const cu = Number(body.costo_unitario || 0);
+      const fl = Number(body.flete_total || 0);
+      if (qty <= 0) return errResp("Cantidad debe ser mayor que 0");
+      const id = nextId(DB.compras);
+      const mp = normMedio(body.medio_pago) || "BANCO_FISCAL";
+      DB.compras.push({ id, fecha, factura: body.factura || "S/N", sku: body.sku, cantidad: qty, costo_unitario: cu, flete_asignado: Number((fl / qty).toFixed(4)), flete_criterio: body.flete_criterio || "VALOR", estado_pago: body.estado_pago || "Pagado", medio_pago: mp, fecha_pago: (body.estado_pago || "Pagado") === "Pagado" ? fecha : null, documentado: body.documentado !== false ? 1 : 0 });
+      prod.stock_actual = Number(prod.stock_actual || 0) + qty;
+      recalcAllProducts(); saveDB();
+      return jsonResp({ ok: true, id, flete_unitario: Number((fl / qty).toFixed(4)) });
+    }
+    if (p.match(/^\/api\/purchases\/\d+\/pay$/) && method === "PATCH") {
+      const id = Number(p.split("/")[3]);
+      const c = (DB.compras || []).find((x) => Number(x.id) === id);
+      if (!c) return errResp("Compra no encontrada", 404);
+      c.estado_pago = "Pagado";
+      c.fecha_pago = (body && body.fecha_pago ? normDate(body.fecha_pago) : null) || todayIso();
+      if (body && body.medio_pago) c.medio_pago = normMedio(body.medio_pago) || c.medio_pago;
+      saveDB();
+      return jsonResp({ ok: true, fecha_pago: c.fecha_pago, medio_pago: c.medio_pago });
+    }
+    if (p.match(/^\/api\/purchases\/\d+$/) && method === "DELETE") {
+      const id = Number(p.split("/")[3]);
+      const idx = (DB.compras || []).findIndex((x) => Number(x.id) === id);
+      if (idx < 0) return errResp("Compra no encontrada", 404);
+      const c = DB.compras[idx];
+      const prod = (DB.productos || []).find((x) => x.sku === c.sku);
+      if (prod && Number(prod.stock_actual || 0) < Number(c.cantidad || 0)) {
+        return errResp(`No se puede borrar esta compra: ya se vendieron unidades (stock actual: ${prod.stock_actual}, compra: ${c.cantidad}).`, 409);
+      }
+      if (prod) prod.stock_actual = Number(prod.stock_actual || 0) - Number(c.cantidad || 0);
+      DB.compras.splice(idx, 1);
+      recalcAllProducts(); saveDB();
+      return jsonResp({ ok: true });
+    }
+
+    // EXPENSES
+    if (p === "/api/expenses" && method === "GET") {
+      const s = q("start"), e = q("end"), t = q("tipo");
+      const rows = (DB.gastos || [])
+        .filter((g) => inRange(g.fecha, s, e) && (!t || t === "ALL" || g.tipo === t))
+        .sort((a, b) => (a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : b.id - a.id));
+      return jsonResp(rows);
+    }
+    if (p === "/api/expenses" && method === "POST") {
+      const fecha = normDate(body.fecha);
+      if (!fecha) return errResp("Fecha inválida");
+      const id = nextId(DB.gastos);
+      DB.gastos.push({ id, fecha, categoria: body.categoria, tipo: body.tipo || "Variable", monto: Number(body.monto || 0), descripcion: body.descripcion || "", documentado: body.documentado !== false ? 1 : 0, deducible: body.deducible !== false ? 1 : 0, medio_pago: normMedio(body.medio_pago) || "EFECTIVO" });
+      saveDB();
+      return jsonResp({ ok: true, id });
+    }
+    if (p.match(/^\/api\/expenses\/\d+$/) && (method === "PUT" || method === "DELETE")) {
+      const id = Number(p.split("/")[3]);
+      const idx = (DB.gastos || []).findIndex((x) => Number(x.id) === id);
+      if (idx < 0) return errResp("Gasto no encontrado", 404);
+      if (method === "DELETE") { DB.gastos.splice(idx, 1); saveDB(); return jsonResp({ ok: true }); }
+      Object.assign(DB.gastos[idx], { ...body, monto: Number(body.monto ?? DB.gastos[idx].monto), documentado: body.documentado ? 1 : 0, deducible: body.deducible ? 1 : 0 });
+      saveDB();
+      return jsonResp({ ok: true });
+    }
+
+    // CASHFLOW
+    if (p === "/api/cashflow" && method === "GET") return jsonResp(calcCashflow(q("start"), q("end"), q("medio")));
+    if (p === "/api/cashflow/manual" && method === "POST") {
+      const fecha = normDate(body.fecha);
+      if (!fecha) return errResp("Fecha inválida");
+      const id = nextId(DB.movimientos_caja);
+      DB.movimientos_caja.push({ id, fecha, concepto: body.concepto, tipo: body.tipo, actividad_ncc2: body.actividad_ncc2 || "OPERACION", medio: normMedio(body.medio) || "BANCO_FISCAL", monto: Number(body.monto), es_onat: 0 });
+      saveDB();
+      return jsonResp({ ok: true, id });
+    }
+    if (p === "/api/cashflow/onat" && method === "POST") {
+      const fecha = normDate(body.fecha);
+      if (!fecha) return errResp("Fecha inválida");
+      const id = nextId(DB.movimientos_caja);
+      DB.movimientos_caja.push({ id, fecha, concepto: body.concepto || "Pago ONAT", tipo: "EGRESO", actividad_ncc2: "OPERACION", medio: normMedio(body.medio) || "BANCO_FISCAL", monto: Number(body.monto), es_onat: 1 });
+      saveDB();
+      return jsonResp({ ok: true, id });
+    }
+    if (p.match(/^\/api\/cashflow\/manual\/\d+$/) && method === "DELETE") {
+      const id = Number(p.split("/")[4]);
+      DB.movimientos_caja = (DB.movimientos_caja || []).filter((x) => Number(x.id) !== id);
+      saveDB();
+      return jsonResp({ ok: true });
+    }
+
+    // DASHBOARD / INCOME / PROFITABILITY
+    if (p === "/api/dashboard" && method === "GET") {
+      const s = q("start"), e = q("end");
+      const pf = periodFinancials(s, e);
+      const cf = calcCashflow(s, e, "ALL");
+      const byDay = {};
+      for (const v of DB.ventas || []) {
+        if (!inRange(v.fecha, s, e)) continue;
+        byDay[v.fecha] = (byDay[v.fecha] || 0) + Number(v.cantidad) * Number(v.precio_unitario);
+      }
+      const trend = Object.keys(byDay).sort().map((f) => ({ fecha: f, total: byDay[f] }));
+      const lowStock = (DB.productos || []).filter((x) => (x.activo ?? 1) === 1 && Number(x.stock_actual || 0) <= Number(x.stock_min || 0));
+      return jsonResp({ ...pf, trend, low_stock: lowStock, efectivo_total: cf.saldo_final, reserva_onat: cf.reserva_onat, efectivo_libre: cf.efectivo_libre });
+    }
+    if (p === "/api/income-statement" && method === "GET") return jsonResp(periodFinancials(q("start"), q("end")));
+    if (p === "/api/profitability" && method === "GET") {
+      const s = q("start"), e = q("end");
+      const pf = periodFinancials(s, e);
+      const bySku = {};
+      for (const v of DB.ventas || []) {
+        if (!inRange(v.fecha, s, e)) continue;
+        if (!bySku[v.sku]) bySku[v.sku] = { ventas: 0, ganancia: 0 };
+        const tot = Number(v.cantidad) * Number(v.precio_unitario);
+        const cst = Number(v.cantidad) * Number(v.costo_historico || 0);
+        bySku[v.sku].ventas += tot;
+        bySku[v.sku].ganancia += tot - cst;
+      }
+      const ranking = Object.entries(bySku).map(([sku, val]) => {
+        const pr = (DB.productos || []).find((x) => x.sku === sku);
+        return { sku, nombre: pr ? pr.nombre : sku, ventas: val.ventas, ganancia: val.ganancia, margen_pct: val.ventas > 0 ? Number(((val.ganancia / val.ventas) * 100).toFixed(1)) : 0 };
+      }).sort((a, b) => b.ganancia - a.ganancia);
+      const valorInv = (DB.productos || []).filter((x) => (x.activo ?? 1) === 1).reduce((s, x) => s + Number(x.stock_actual || 0) * getLandedBreakdown(x.sku).landed, 0);
+      return jsonResp({
+        roi_pct: pf.costo_ventas + pf.g_tot > 0 ? Number(((pf.util_neta / (pf.costo_ventas + pf.g_tot)) * 100).toFixed(1)) : 0,
+        ticket_promedio: pf.num_ventas > 0 ? Number((pf.ventas / pf.num_ventas).toFixed(2)) : 0,
+        valor_inventario: Number(valorInv.toFixed(2)),
+        util_neta: pf.util_neta,
+        ranking,
+      });
+    }
+
+    // COST SHEET & ANALYSIS
+    if (p.startsWith("/api/cost-sheet/") && p !== "/api/cost-sheet/save" && method === "GET") {
+      const sku = decodeURIComponent(p.slice("/api/cost-sheet/".length));
+      const prod = (DB.productos || []).find((x) => x.sku === sku);
+      if (!prod) return errResp("Producto no encontrado", 404);
+      const lc = getLandedBreakdown(sku);
+      const emp = getEmp();
+      const act = getTaxesForYear(emp.anio_fiscal);
+      const tasaVentasPct = ["VENTAS", "TERRITORIAL", "ING_PERS_CUENTA"].reduce((s, k) => s + (act[k] ? Number(act[k].tasa_pct || 0) : 0), 0);
+      return jsonResp({ producto: prod, avg_buy: lc.avg_buy, avg_freight: lc.avg_freight, overhead_unit: 0, tasa_ventas_pct: tasaVentasPct });
+    }
+    if (p === "/api/cost-sheet/save" && method === "POST") {
+      const prod = (DB.productos || []).find((x) => x.sku === body.sku);
+      if (prod && body.apply_price) prod.precio_sugerido = Number(body.precio_sugerido || prod.precio_sugerido);
+      saveDB();
+      return jsonResp({ ok: true });
+    }
+    if (p === "/api/analysis" && method === "GET") {
+      const start = q("start") || `${getEmp().anio_fiscal}-01-01`;
+      const end = q("end") || `${getEmp().anio_fiscal}-12-31`;
+      const d1 = new Date(start + "T00:00:00"), d2 = new Date(end + "T00:00:00");
+      const periodDays = Math.max(1, Math.round((d2 - d1) / 86400000) + 1);
+      const d30 = new Date(d2); d30.setDate(d30.getDate() - 29);
+      const s30 = d30.toISOString().slice(0, 10);
+      const emp = getEmp();
+      const yk = yrKey(Number(end.slice(0, 4)));
+      const yrRule = FISCAL_YEAR_RULES[yk];
+      const act = getTaxesForYear(yk);
+      const rate = (c) => (act[c] ? Number(act[c].tasa_pct || 0) / 100 : 0);
+      let t = rate("VENTAS") + rate("TERRITORIAL") + rate("ING_PERS_CUENTA");
+      let tUtil = 0;
+      if (act.UTILIDADES && act.UTILIDADES.base_calculo === "VENTAS_EXENTO") t += Number(act.UTILIDADES.tasa_pct || 0) / 100;
+      else if (act.UTILIDADES && emp.tipo_entidad !== "TCP_GENERAL") tUtil = Number(act.UTILIDADES.tasa_pct || 0) / 100;
+
+      const gP = (DB.gastos || []).filter((g) => inRange(g.fecha, start, end)).reduce((s, g) => s + Number(g.monto || 0), 0);
+      const cP = (DB.ventas || []).filter((v) => inRange(v.fecha, start, end)).reduce((s, v) => s + Number(v.cantidad) * Number(v.costo_historico || 0), 0);
+      const g30 = (DB.gastos || []).filter((g) => inRange(g.fecha, s30, end)).reduce((s, g) => s + Number(g.monto || 0), 0);
+      const c30 = (DB.ventas || []).filter((v) => inRange(v.fecha, s30, end)).reduce((s, v) => s + Number(v.cantidad) * Number(v.costo_historico || 0), 0);
+
+      const items = (DB.productos || []).filter((x) => (x.activo ?? 1) === 1).map((pr) => {
+        const vs = (DB.ventas || []).filter((v) => v.sku === pr.sku && inRange(v.fecha, start, end));
+        const vendidas = vs.reduce((s, v) => s + Number(v.cantidad || 0), 0);
+        const ing = vs.reduce((s, v) => s + Number(v.cantidad || 0) * Number(v.precio_unitario || 0), 0);
+        const cv = vs.reduce((s, v) => s + Number(v.cantidad || 0) * Number(v.costo_historico || 0), 0);
+        const mb = ing - cv;
+        const lc = getLandedBreakdown(pr.sku);
+        const st = Number(pr.stock_actual || 0);
+        const invC = st * lc.landed;
+        const gmroi = invC > 0 && mb > 0 ? (mb * (365 / periodDays)) / invC : 0;
+        const pProm = vendidas > 0 ? Number((ing / vendidas).toFixed(2)) : Number(pr.precio_sugerido || 0);
+        const pAct = Number(pr.precio_sugerido || 0) || pProm;
+        return {
+          sku: pr.sku, nombre: pr.nombre, categoria: pr.categoria || "General", stock: st,
+          compra: Number(lc.avg_buy.toFixed(4)), flete: Number(lc.avg_freight.toFixed(4)),
+          compra_reposicion: Number(lc.last_buy.toFixed(4)), flete_reposicion: Number(lc.last_freight.toFixed(4)),
+          landed_prom: Number(lc.landed.toFixed(4)), landed_reposicion: Number(lc.last_landed.toFixed(4)),
+          vendidas, vendidas_mes_norm: Number((vendidas * (30 / periodDays)).toFixed(2)),
+          ingresos_periodo: Number(ing.toFixed(2)), margen_bruto_periodo: Number(mb.toFixed(2)),
+          gmroi: Number(gmroi.toFixed(2)), precio: pProm, precio_promedio_periodo: pProm, precio_actual: pAct,
+        };
+      });
+      return jsonResp({
+        start, end, period_days: periodDays, anio_fiscal: yk, tipo_entidad: emp.tipo_entidad,
+        tasa_cambio_usd: emp.tasa_cambio_usd, tasa: t, tasa_util: tUtil,
+        gastos_ratio: cP > 0 ? gP / cP : 0, gastos_ratio_30d: c30 > 0 ? g30 / c30 : 0,
+        descap_aviso_pct: emp.descap_aviso_pct, descap_alerta_pct: emp.descap_alerta_pct, descap_ganancia_pct: emp.descap_ganancia_pct,
+        minimo_exento_anual: yrRule.minimo_exento_anual,
+        escala_dj_tramos: ESCALA_DJ_TRAMOS[yk].map(([l, r]) => [l === Infinity ? null : l, r]),
+        compare_profiles: {
+          tcp_general: { label: "TCP Régimen General", tasa_ventas_sin_cuenta: 0.10, tasa_cuenta: 0.05, tasa_ventas: 0.15, tasa_util: 0.0 },
+          mipyme: { label: `MIPYME (${yrRule.utilidades_mipyme}% Util.)`, tasa_ventas: 0.11, tasa_util: yrRule.utilidades_mipyme / 100 },
+        },
+        items,
+      });
+    }
+
+    // CLIENTS
+    if (p === "/api/clients" && method === "GET") {
+      recalcRfm();
+      return jsonResp((DB.clientes || []).filter((x) => (x.activo ?? 1) === 1).sort((a, b) => (b.total_compras || 0) - (a.total_compras || 0)));
+    }
+    if (p === "/api/clients" && method === "POST") {
+      const nom = String(body.nombre || "").trim();
+      if (!nom) return errResp("Nombre obligatorio");
+      if ((DB.clientes || []).some((x) => (x.activo ?? 1) === 1 && x.nombre.toLowerCase() === nom.toLowerCase())) return errResp("Ya existe un cliente con ese nombre", 409);
+      const id = nextId(DB.clientes);
+      DB.clientes.push({ id, nombre: nom, ci_nit: body.ci_nit || "", email: body.email || "", telefono: body.telefono || "", direccion: body.direccion || "", notas: body.notas || "", total_compras: 0, por_cobrar: 0, segmento_rfm: "Nuevo", activo: 1 });
+      recalcRfm(); saveDB();
+      return jsonResp({ ok: true, id });
+    }
+    if (p.match(/^\/api\/clients\/\d+$/) && (method === "PUT" || method === "DELETE")) {
+      const id = Number(p.split("/")[3]);
+      const cli = (DB.clientes || []).find((x) => Number(x.id) === id);
+      if (!cli) return errResp("Cliente no encontrado", 404);
+      if (method === "DELETE") { cli.activo = 0; saveDB(); return jsonResp({ ok: true }); }
+      const nuevo = String(body.nombre || "").trim();
+      if (nuevo && nuevo !== cli.nombre) {
+        if ((DB.clientes || []).some((x) => x.id !== id && (x.activo ?? 1) === 1 && x.nombre.toLowerCase() === nuevo.toLowerCase())) return errResp("Ya existe otro cliente con ese nombre", 409);
+        for (const v of DB.ventas || []) if (v.cliente === cli.nombre) v.cliente = nuevo;
+        cli.nombre = nuevo;
+      }
+      Object.assign(cli, { ci_nit: body.ci_nit ?? cli.ci_nit, email: body.email ?? cli.email, telefono: body.telefono ?? cli.telefono, direccion: body.direccion ?? cli.direccion });
+      recalcRfm(); saveDB();
+      return jsonResp({ ok: true });
+    }
+
+    // PAYROLL
+    if (p === "/api/payroll/workers" && method === "GET") {
+      const yr = String(q("year") || getEmp().anio_fiscal);
+      const emp = getEmp();
+      const workers = (DB.trabajadores || []).filter((w) => (w.activo ?? 1) === 1).map((w) => ({
+        ...w,
+        salario_anual: (DB.nominas || []).filter((n) => Number(n.trabajador_id) === Number(w.id) && String(n.fecha_pago).startsWith(yr)).reduce((s, n) => s + Number(n.salario_bruto || 0), 0),
+      })).sort((a, b) => a.nombre.localeCompare(b.nombre));
+      return jsonResp({ year: Number(yr), tipo_entidad: emp.tipo_entidad, limite_tcp: emp.tipo_entidad.startsWith("TCP") ? 3 : null, workers });
+    }
+    if (p === "/api/payroll/workers" && method === "POST") {
+      const emp = getEmp();
+      if (emp.tipo_entidad.startsWith("TCP") && (DB.trabajadores || []).filter((x) => (x.activo ?? 1) === 1).length >= 3) {
+        return errResp("En régimen TCP solo se permiten hasta 3 trabajadores contratados.", 400);
+      }
+      const id = nextId(DB.trabajadores);
+      DB.trabajadores.push({ id, nombre: String(body.nombre || "").trim(), ci_nit: body.ci_nit || "", municipio: body.municipio || "", cargo: body.cargo || "", salario_base: Number(body.salario_base || 0), periodicidad: body.periodicidad || "Mensual", medio_pago: normMedio(body.medio_pago) || "EFECTIVO", fecha_alta: body.fecha_alta || todayIso(), activo: 1 });
+      saveDB();
+      return jsonResp({ ok: true, id });
+    }
+    if (p.match(/^\/api\/payroll\/workers\/\d+$/) && (method === "PUT" || method === "DELETE")) {
+      const id = Number(p.split("/")[4]);
+      const w = (DB.trabajadores || []).find((x) => Number(x.id) === id);
+      if (!w) return errResp("Trabajador no encontrado", 404);
+      if (method === "DELETE") { w.activo = 0; saveDB(); return jsonResp({ ok: true }); }
+      Object.assign(w, { nombre: body.nombre ?? w.nombre, ci_nit: body.ci_nit ?? w.ci_nit, municipio: body.municipio ?? w.municipio, cargo: body.cargo ?? w.cargo, salario_base: Number(body.salario_base ?? w.salario_base), periodicidad: body.periodicidad ?? w.periodicidad, medio_pago: normMedio(body.medio_pago) || w.medio_pago, fecha_alta: body.fecha_alta ?? w.fecha_alta });
+      saveDB();
+      return jsonResp({ ok: true });
+    }
+    if (p === "/api/payroll/payments" && method === "GET") {
+      const s = q("start"), e = q("end");
+      const wmap = Object.fromEntries((DB.trabajadores || []).map((w) => [w.id, w]));
+      const rows = (DB.nominas || []).filter((n) => inRange(n.fecha_pago, s, e)).map((n) => {
+        const w = wmap[n.trabajador_id] || {};
+        return { ...n, trabajador_nombre: w.nombre || "—", cargo: w.cargo || "", municipio: w.municipio || "", ci_nit: w.ci_nit || "" };
+      }).sort((a, b) => (a.fecha_pago < b.fecha_pago ? 1 : a.fecha_pago > b.fecha_pago ? -1 : b.id - a.id));
+      const sum = (k) => Number(rows.reduce((t, r) => t + Number(r[k] || 0), 0).toFixed(2));
+      const ret = sum("retencion_ip"), ft = sum("fuerza_trabajo"), ss = sum("seg_social");
+      return jsonResp({
+        payments: rows,
+        resumen: { salario_bruto: sum("salario_bruto"), retencion_ip: ret, fuerza_trabajo: ft, seg_social: ss, prov_vacaciones: sum("prov_vacaciones"), salario_neto: sum("salario_neto"), costo_total_empleador: sum("costo_total_empleador"), onat_nomina: Number((ret + ft + ss).toFixed(2)) },
+      });
+    }
+    if (p === "/api/payroll/payments" && method === "POST") {
+      const fp = normDate(body.fecha_pago);
+      if (!fp) return errResp("Fecha inválida");
+      const w = (DB.trabajadores || []).find((x) => Number(x.id) === Number(body.trabajador_id));
+      if (!w) return errResp("Trabajador no encontrado", 404);
+      const calc = calcNominaLine(body.salario_bruto, getEmp().tipo_entidad, body.periodicidad || w.periodicidad);
+      const mp = normMedio(body.medio_pago) || w.medio_pago || "EFECTIVO";
+      const gid = nextId(DB.gastos);
+      DB.gastos.push({ id: gid, fecha: fp, categoria: "Nómina", tipo: "Fijo", monto: calc.salario_bruto, descripcion: `Nómina: ${w.nombre}${body.periodo ? " (" + body.periodo + ")" : ""}`, documentado: 1, deducible: 1, medio_pago: mp });
+      const pid = nextId(DB.nominas);
+      DB.nominas.push({ id: pid, trabajador_id: w.id, fecha_pago: fp, periodo: body.periodo || "", ...calc, medio_pago: mp, gasto_id: gid, notas: body.notas || "" });
+      saveDB();
+      return jsonResp({ ok: true, id: pid, gasto_id: gid, ...calc });
+    }
+    if (p.match(/^\/api\/payroll\/payments\/\d+$/) && method === "DELETE") {
+      const id = Number(p.split("/")[4]);
+      const idx = (DB.nominas || []).findIndex((x) => Number(x.id) === id);
+      if (idx < 0) return errResp("Pago no encontrado", 404);
+      const gid = DB.nominas[idx].gasto_id;
+      DB.nominas.splice(idx, 1);
+      if (gid) DB.gastos = (DB.gastos || []).filter((g) => Number(g.id) !== Number(gid));
+      saveDB();
+      return jsonResp({ ok: true });
+    }
+
+    // DECLARACIÓN JURADA
+    if (p === "/api/dj/prefill" && method === "GET") {
+      const emp = getEmp();
+      const yr = Number(q("year") || emp.anio_fiscal);
+      const yk = yrKey(yr);
+      const yrRule = FISCAL_YEAR_RULES[yk];
+      const s = `${yr}-01-01`, e = `${yr}-12-31`;
+      const pf = periodFinancials(s, e);
+      const gs = (DB.gastos || []).filter((g) => inRange(g.fecha, s, e));
+      const gDoc = gs.filter((g) => g.documentado).reduce((a, b) => a + Number(b.monto || 0), 0);
+      const gNoDoc = gs.filter((g) => !g.documentado).reduce((a, b) => a + Number(b.monto || 0), 0);
+      const gDed = gs.filter((g) => g.deducible !== 0 && g.deducible !== false).reduce((a, b) => a + Number(b.monto || 0), 0);
+      const gNoDed = gs.filter((g) => g.deducible === 0 || g.deducible === false).reduce((a, b) => a + Number(b.monto || 0), 0);
+      const ns = (DB.nominas || []).filter((n) => inRange(n.fecha_pago, s, e));
+      const nBruta = ns.reduce((a, b) => a + Number(b.salario_bruto || 0), 0);
+      const nFt = ns.reduce((a, b) => a + Number(b.fuerza_trabajo || 0), 0);
+      const nSs = ns.reduce((a, b) => a + Number(b.seg_social || 0), 0);
+      const onat = (DB.movimientos_caja || []).filter((m) => m.es_onat && inRange(m.fecha, s, e)).reduce((a, b) => a + Number(b.monto || 0), 0);
+      const trabs = (DB.trabajadores || []).filter((w) => (w.activo ?? 1) === 1).map((w) => ({
+        nombre: w.nombre, municipio: w.municipio, ci_nit: w.ci_nit,
+        salario_anual: ns.filter((n) => Number(n.trabajador_id) === Number(w.id)).reduce((a, b) => a + Number(b.salario_bruto || 0), 0),
+      }));
+      const impV = Number((pf.ventas * 0.10).toFixed(2));
+      const terr = Number((pf.ventas * 0.01).toFixed(2));
+      return jsonResp({
+        year: yr, anio_fiscal: yk, tipo_entidad: emp.tipo_entidad,
+        default_model: emp.tipo_entidad === "MIPYME" || emp.tipo_entidad === "CNA" ? "DJ-01" : "DJ-08",
+        empresa: { nombre: emp.nombre, nit: emp.nit },
+        minimo_exento: yrRule.minimo_exento_anual,
+        escala_dj_tramos: ESCALA_DJ_TRAMOS[yk].map(([l, r]) => [l === Infinity ? null : l, r]),
+        escala_dividendos: ESCALA_DIVIDENDOS,
+        dj01: { ingresos_brutos: Number(pf.ventas.toFixed(2)), devoluciones: 0, impuesto_ventas: impV, costo_venta: Number(pf.costo_ventas.toFixed(2)), gastos_deducibles: Number(gDed.toFixed(2)), gastos_no_deducibles: Number(gNoDed.toFixed(2)), otros_tributos_ded: Number((terr + nFt + nSs).toFixed(2)), tasa_utilidades_pct: emp.tipo_entidad === "CNA" ? 25 : yrRule.utilidades_mipyme, pagos_a_cuenta: 0, bonif_pronto_pago: false, bonif_electronico: false },
+        dj08: { ingresos_brutos: Number(pf.ventas.toFixed(2)), gastos_justificados: Number(gDoc.toFixed(2)), gastos_no_justificados: Number(gNoDoc.toFixed(2)), tributos_pagados: Number((impV + nFt).toFixed(2)), pagos_a_cuenta: Number((pf.ventas * 0.05).toFixed(2)), retenciones: 0, usar_regla_80_20: true, bonif_pronto_pago: false, bonif_electronico: false },
+        socios: { dividendos_brutos: Number(Math.max(0, pf.util_neta).toFixed(2)), cess_pagada: Number((Number(emp.base_cess || 0) * 0.20 * 12).toFixed(2)), retencion_anticipada: Number((Math.max(0, pf.util_neta) * 0.05).toFixed(2)), bonif_pronto_pago: false, bonif_electronico: false },
+        referencia: { nomina_bruta: Number(nBruta.toFixed(2)), nomina_ft: Number(nFt.toFixed(2)), nomina_ss: Number(nSs.toFixed(2)), pagos_onat_caja: Number(onat.toFixed(2)), utilidad_neta_erp: Number(pf.util_neta.toFixed(2)) },
+        trabajadores: trabs,
+      });
+    }
+    if (p === "/api/dj/scenarios" && method === "GET") {
+      const yr = q("year"), mod = q("model");
+      return jsonResp((DB.dj_escenarios || []).filter((x) => (!yr || Number(x.anio_fiscal) === Number(yr)) && (!mod || x.tipo_modelo === mod)).map((x) => ({ ...x, payload: x.payload || (x.payload_json ? JSON.parse(x.payload_json) : {}) })));
+    }
+    if (p === "/api/dj/scenarios" && method === "POST") {
+      const id = nextId(DB.dj_escenarios);
+      DB.dj_escenarios.push({ id, nombre: body.nombre, tipo_modelo: body.tipo_modelo, anio_fiscal: Number(body.anio_fiscal), payload: body.payload, payload_json: JSON.stringify(body.payload), created_at: todayIso() });
+      saveDB();
+      return jsonResp({ ok: true, id });
+    }
+    if (p.match(/^\/api\/dj\/scenarios\/\d+$/) && method === "DELETE") {
+      const id = Number(p.split("/")[4]);
+      DB.dj_escenarios = (DB.dj_escenarios || []).filter((x) => Number(x.id) !== id);
+      saveDB();
+      return jsonResp({ ok: true });
+    }
+
+    return errResp(`Ruta offline no implementada: ${method} ${p}`, 404);
+  }
+
+  // Interceptar fetch('/api/...') transparentemente
+  const _origFetch = window.fetch ? window.fetch.bind(window) : null;
+  window.fetch = function (input, init) {
+    const urlStr = typeof input === "string" ? input : (input && input.url) || "";
+    if (urlStr.startsWith("/api/") || urlStr.includes("/api/")) {
+      return handleApi(urlStr, init);
+    }
+    return _origFetch ? _origFetch(input, init) : Promise.reject(new Error("Offline fetch unavailable"));
+  };
+
+  // Helpers de respaldo / restauración para Android
+  window.ERP_BACKUP = {
+    exportJson: function () {
+      const blob = new Blob([JSON.stringify(DB, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `erp_cuba_pro_respaldo_${todayIso()}.json`;
+      a.click();
+    },
+    importJson: function (file) {
+      const r = new FileReader();
+      r.onload = function () {
+        try {
+          const parsed = JSON.parse(r.result);
+          if (!parsed.empresa_config || !parsed.productos) throw new Error("Formato inválido");
+          saveDB(parsed);
+          alert("Respaldo restaurado correctamente.");
+          location.reload();
+        } catch (e) {
+          alert("Error al importar respaldo: " + e.message);
+        }
+      };
+      r.readAsText(file);
+    },
+    resetDemo: function () {
+      if (!confirm("¿Restablecer a la base demo saludable (Mercado Central Habana 2026)?")) return;
+      saveDB(clone(window.ERP_SEED_DATA));
+      location.reload();
+    },
+  };
+})();
