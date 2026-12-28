@@ -9,6 +9,7 @@
   /* ---------- Iconos ---------- */
   function icons(root) {
     try { enhanceSelects(root || document); } catch (e) { /* sin selectores */ }
+    try { enhanceDates(root || document); } catch (e) { /* sin fechas */ }
     if (!window.lucide || !window.lucide.createIcons) return;
     try { lucide.createIcons(); } catch (e) { /* sin iconos */ }
   }
@@ -134,12 +135,258 @@
             if (n && n.nodeType === 1) {
               if (n.matches && n.matches('select.select:not(.select-native)')) enhanceSelect(n);
               if (n.querySelectorAll) n.querySelectorAll('select.select:not(.select-native)').forEach(enhanceSelect);
+              if (n.matches && n.matches('input[type="date"]:not(.date-native)')) enhanceDate(n);
+              if (n.querySelectorAll) n.querySelectorAll('input[type="date"]:not(.date-native)').forEach(enhanceDate);
             }
           }
         }
       });
       obs.observe(document.documentElement, { childList: true, subtree: true });
     } catch (e) { /* sin observer */ }
+  }
+
+  /* ---------- Selector de fecha propio (evita el picker nativo blanco en WebView) ---------- */
+  const enhancedDates = new WeakSet();
+  const dateValueDesc = typeof HTMLInputElement !== 'undefined'
+    ? Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')
+    : null;
+  const MONTHS_LONG = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+  const MONTHS_SHORT = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  const WEEKDAYS_SHORT = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
+  const WEEKDAYS_LONG = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+  const pad2 = (n) => String(n).padStart(2, '0');
+
+  function dateToIso(d) {
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  }
+  function todayIso() { return dateToIso(new Date()); }
+  function parseIsoDate(str) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(str == null ? '' : str));
+    if (!m) return null;
+    const y = Number(m[1]), mo = Number(m[2]) - 1, d = Number(m[3]);
+    const dt = new Date(y, mo, d);
+    if (dt.getFullYear() !== y || dt.getMonth() !== mo || dt.getDate() !== d) return null;
+    return { y, m: mo, d };
+  }
+  function formatDateHuman(iso) {
+    const p = parseIsoDate(iso);
+    return p ? `${p.d} ${MONTHS_SHORT[p.m]} ${p.y}` : '';
+  }
+  function dateLongLabel(d) {
+    return `${WEEKDAYS_LONG[(d.getDay() + 6) % 7]} ${d.getDate()} de ${MONTHS_LONG[d.getMonth()].toLowerCase()} de ${d.getFullYear()}`;
+  }
+  function dateTitle(inp) {
+    if (inp.dataset && inp.dataset.pickerTitle) return inp.dataset.pickerTitle;
+    const label = pickerLabelEl(inp);
+    const txt = label ? String(label.textContent || '').replace(/\s+/g, ' ').trim() : '';
+    return txt || inp.getAttribute('aria-label') || 'Seleccionar fecha';
+  }
+  function syncDateTrigger(inp) {
+    const btn = inp.__pickerBtn;
+    if (!btn) return;
+    const lab = btn.querySelector('.picker-label');
+    const txt = formatDateHuman(inp.value);
+    if (lab) lab.textContent = txt || 'Seleccionar fecha';
+    btn.disabled = !!inp.disabled;
+    btn.classList.toggle('is-empty', !txt);
+  }
+
+  function enhanceDate(inp) {
+    if (!inp || inp.nodeType !== 1 || enhancedDates.has(inp)) return;
+    if (inp.type !== 'date') return;
+    enhancedDates.add(inp);
+    inp.classList.add('date-native');
+    inp.setAttribute('tabindex', '-1');
+    inp.setAttribute('aria-hidden', 'true');
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'input picker-btn date-picker-btn';
+    btn.setAttribute('aria-haspopup', 'dialog');
+    btn.setAttribute('aria-expanded', 'false');
+    if (inp.id) btn.id = inp.id + '-picker';
+    btn.innerHTML = '<span class="picker-label"></span>';
+    if (inp.parentNode) inp.parentNode.insertBefore(btn, inp.nextSibling);
+    inp.__pickerBtn = btn;
+    syncDateTrigger(inp);
+
+    if (dateValueDesc) {
+      try {
+        Object.defineProperty(inp, 'value', {
+          configurable: true,
+          get() { return dateValueDesc.get.call(this); },
+          set(v) { dateValueDesc.set.call(this, v); syncDateTrigger(this); },
+        });
+      } catch (e) { /* sin override, se sincroniza con eventos */ }
+    }
+
+    btn.addEventListener('click', () => {
+      if (inp.disabled) return;
+      pickDate({
+        title: dateTitle(inp),
+        value: inp.value,
+        min: inp.getAttribute('min') || '',
+        max: inp.getAttribute('max') || '',
+      }).then((val) => {
+        if (val == null) return;
+        if (dateValueDesc) dateValueDesc.set.call(inp, val);
+        else inp.value = val;
+        syncDateTrigger(inp);
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        inp.dispatchEvent(new Event('change', { bubbles: true }));
+      }).catch(() => {});
+    });
+
+    const labelEl = pickerLabelEl(inp);
+    if (labelEl) {
+      labelEl.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        if (!inp.disabled) btn.click();
+      });
+    }
+    inp.addEventListener('change', () => syncDateTrigger(inp));
+    inp.addEventListener('input', () => syncDateTrigger(inp));
+  }
+
+  function enhanceDates(root) {
+    const scope = root && root.querySelectorAll ? root : document;
+    if (scope.matches && scope.matches('input[type="date"]:not(.date-native)')) enhanceDate(scope);
+    if (scope.querySelectorAll) {
+      scope.querySelectorAll('input[type="date"]:not(.date-native)').forEach(enhanceDate);
+    }
+  }
+
+  /* Calendario en bottom sheet (reemplaza el date picker nativo) */
+  function pickDate(opts) {
+    const o = Object.assign({ title: 'Seleccionar fecha', value: '', min: '', max: '' }, opts);
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (val) => { if (settled) return; settled = true; resolve(val); };
+      const today = todayIso();
+      const minP = parseIsoDate(o.min);
+      const maxP = parseIsoDate(o.max);
+      const minIso = minP ? o.min : '';
+      const maxIso = maxP ? o.max : '';
+      const isDisabled = (iso) => !!((minIso && iso < minIso) || (maxIso && iso > maxIso));
+      const clampIso = (iso) => (minIso && iso < minIso ? minIso : (maxIso && iso > maxIso ? maxIso : iso));
+      let sel = parseIsoDate(o.value) ? o.value : '';
+      const start = parseIsoDate(clampIso(sel || today));
+      const view = { y: start.y, m: start.m };
+      let mode = 'days';
+
+      const entry = openLayer(`
+        <div class="backdrop" data-action="close-sheet"></div>
+        <section class="sheet autosize date-sheet" role="dialog" aria-modal="true" aria-label="${esc(o.title)}">
+          <div class="sheet-handle"></div>
+          <div class="sheet-head">
+            <div class="grow">
+              <div class="sheet-title">${esc(o.title)}</div>
+              <div class="sheet-sub" data-date-sub></div>
+            </div>
+            <button class="sheet-close" type="button" data-action="close-sheet" aria-label="Cerrar">${ic('x')}</button>
+          </div>
+          <div class="sheet-body">
+            <div class="date-head">
+              <button type="button" class="date-nav-btn" data-date-nav="-1" aria-label="Anterior">${ic('chevron-left')}</button>
+              <button type="button" class="date-nav-title" data-date-toggle aria-label="Elegir mes y año"><span data-date-title-text></span><span class="date-caret">${ic('chevron-down')}</span></button>
+              <button type="button" class="date-nav-btn" data-date-nav="1" aria-label="Siguiente">${ic('chevron-right')}</button>
+            </div>
+            <div class="date-grid" data-date-grid></div>
+          </div>
+          <div class="sheet-foot">
+            <button type="button" class="btn btn-neutral" data-x="cancel">Cancelar</button>
+            <button type="button" class="btn btn-soft" data-x="today">${ic('calendar-check')} Hoy</button>
+          </div>
+        </section>`, { kind: 'sheet', onClose: () => done(null) });
+
+      const subEl = entry.root.querySelector('[data-date-sub]');
+      const titleText = entry.root.querySelector('[data-date-title-text]');
+      const titleBtn = entry.root.querySelector('[data-date-toggle]');
+      const gridEl = entry.root.querySelector('[data-date-grid]');
+      const prevBtn = entry.root.querySelector('[data-date-nav="-1"]');
+      const nextBtn = entry.root.querySelector('[data-date-nav="1"]');
+      const todayBtn = entry.root.querySelector('[data-x="today"]');
+      todayBtn.disabled = isDisabled(today);
+
+      function canNav(delta) {
+        if (mode === 'days') {
+          const target = new Date(view.y, view.m + delta, 1);
+          const ty = target.getFullYear(), tm = target.getMonth();
+          if (minP && (ty < minP.y || (ty === minP.y && tm < minP.m))) return false;
+          if (maxP && (ty > maxP.y || (ty === maxP.y && tm > maxP.m))) return false;
+          return true;
+        }
+        const ty = view.y + delta;
+        if (minP && ty < minP.y) return false;
+        if (maxP && ty > maxP.y) return false;
+        return true;
+      }
+
+      function render() {
+        subEl.textContent = sel ? `Seleccionado: ${formatDateHuman(sel)}` : 'Selecciona un día';
+        titleText.textContent = mode === 'days' ? `${MONTHS_LONG[view.m]} ${view.y}` : String(view.y);
+        titleBtn.querySelector('.date-caret').style.display = mode === 'days' ? '' : 'none';
+        prevBtn.disabled = !canNav(-1);
+        nextBtn.disabled = !canNav(1);
+        if (mode === 'days') {
+          const offset = (new Date(view.y, view.m, 1).getDay() + 6) % 7;
+          const todayNow = todayIso();
+          const cells = [];
+          for (let i = 0; i < 42; i++) {
+            const dt = new Date(view.y, view.m, 1 - offset + i);
+            const iso = dateToIso(dt);
+            const inMonth = dt.getMonth() === view.m;
+            const dis = isDisabled(iso);
+            const isSel = iso === sel;
+            const isToday = iso === todayNow;
+            cells.push(`<button type="button" class="date-cell${inMonth ? '' : ' muted'}${isSel ? ' selected' : ''}${isToday ? ' today' : ''}" data-date-pick="${iso}"${dis ? ' disabled' : ''} aria-label="${esc(dateLongLabel(dt))}"${isSel ? ' aria-pressed="true"' : ''}>${dt.getDate()}</button>`);
+          }
+          gridEl.className = 'date-grid';
+          gridEl.innerHTML = WEEKDAYS_SHORT.map((d, i) => `<span class="date-dow" aria-label="${esc(WEEKDAYS_LONG[i])}">${d}</span>`).join('') + cells.join('');
+        } else {
+          gridEl.className = 'date-grid months';
+          gridEl.innerHTML = MONTHS_SHORT.map((m, i) => {
+            const dis = (minP && view.y === minP.y && i < minP.m) || (maxP && view.y === maxP.y && i > maxP.m);
+            return `<button type="button" class="date-month${i === view.m ? ' selected' : ''}" data-date-month="${i}"${dis ? ' disabled' : ''} aria-label="${esc(MONTHS_LONG[i])}">${esc(MONTHS_LONG[i])}</button>`;
+          }).join('');
+        }
+      }
+
+      prevBtn.addEventListener('click', () => {
+        if (!canNav(-1)) return;
+        if (mode === 'days') {
+          const target = new Date(view.y, view.m - 1, 1);
+          view.y = target.getFullYear(); view.m = target.getMonth();
+        } else view.y -= 1;
+        render();
+      });
+      nextBtn.addEventListener('click', () => {
+        if (!canNav(1)) return;
+        if (mode === 'days') {
+          const target = new Date(view.y, view.m + 1, 1);
+          view.y = target.getFullYear(); view.m = target.getMonth();
+        } else view.y += 1;
+        render();
+      });
+      titleBtn.addEventListener('click', () => {
+        mode = mode === 'days' ? 'months' : 'days';
+        render();
+      });
+      gridEl.addEventListener('click', (ev) => {
+        const dayBtn = ev.target.closest ? ev.target.closest('[data-date-pick]') : null;
+        if (dayBtn && !dayBtn.disabled) { done(dayBtn.dataset.datePick); dismiss(entry, false); return; }
+        const monthBtn = ev.target.closest ? ev.target.closest('[data-date-month]') : null;
+        if (monthBtn && !monthBtn.disabled) { view.m = Number(monthBtn.dataset.dateMonth); mode = 'days'; render(); }
+      });
+      todayBtn.addEventListener('click', () => {
+        if (isDisabled(today)) return;
+        done(today);
+        dismiss(entry, false);
+      });
+      entry.root.querySelector('[data-x="cancel"]').addEventListener('click', () => { done(null); dismiss(entry, false); });
+      render();
+      return entry;
+    });
   }
 
   /* ---------- Capas (sheets / dialogs) ---------- */
@@ -532,7 +779,7 @@
   /* ---------- Exposición ---------- */
   window.UI = {
     icons, toast, sheet, confirm: confirmDialog, prompt: promptDialog, choose, chooseSheet: choose,
-    enhanceSelects,
+    enhanceSelects, enhanceDates, pickDate,
     kpi, badge, progress, empty, searchBox, searchEmpty, skeleton, alert: alertTone,
     backupFallback, copyText,
     fitClass,

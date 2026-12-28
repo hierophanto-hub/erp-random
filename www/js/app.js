@@ -357,7 +357,7 @@
       <div>${rows}</div>
       <div class="card tight" style="box-shadow:none;background:var(--surface-2)">
         <div class="card-title" style="font-size:14px">Rango personalizado</div>
-        <div class="form-grid" style="margin-top:10px">
+        <div class="form-grid period-range" style="margin-top:10px">
           <div class="field"><label for="period-start">Desde</label><input class="input" id="period-start" type="date" value="${esc(cur.start)}" /></div>
           <div class="field"><label for="period-end">Hasta</label><input class="input" id="period-end" type="date" value="${esc(cur.end)}" /></div>
         </div>
