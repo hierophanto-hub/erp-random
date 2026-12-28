@@ -1,0 +1,405 @@
+/* ERP Cuba Pro — Componentes de interfaz: bottom sheets, diálogos, toasts, gráficos */
+(function () {
+  'use strict';
+
+  const layers = [];          // pila de capas abiertas (sheets, diálogos, prompts)
+  const charts = {};          // instancias Chart.js por id de canvas
+  let toastSeq = 0;
+
+  /* ---------- Iconos ---------- */
+  function icons() {
+    if (!window.lucide || !window.lucide.createIcons) return;
+    try { lucide.createIcons(); } catch (e) { /* sin iconos */ }
+  }
+
+  /* ---------- Capas (sheets / dialogs) ---------- */
+  function layerRoot() { return document.getElementById('layer-root') || document.body; }
+
+  function openLayer(html, opts) {
+    opts = opts || {};
+    const root = document.createElement('div');
+    root.className = 'layer' + (opts.kind === 'dialog' ? ' center' : '');
+    root.innerHTML = html;
+    layerRoot().appendChild(root);
+    document.body.classList.add('locked');
+
+    const entry = {
+      root, kind: opts.kind || 'sheet', opts, closed: false,
+      close() { dismiss(entry, false); },
+    };
+    layers.push(entry);
+
+    // Cierre por botón/backdrop genérico
+    root.querySelectorAll('[data-action="close-sheet"]').forEach((el) => {
+      el.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        if (opts.dismissible === false) return;
+        if (entry === layers[layers.length - 1]) dismiss(entry, false);
+      });
+    });
+
+    // Animación de entrada
+    requestAnimationFrame(() => requestAnimationFrame(() => root.classList.add('open')));
+    icons(root);
+    if (window.App && App.onLayerOpen) App.onLayerOpen(entry);
+    return entry;
+  }
+
+  function dismiss(entry, fromHistory) {
+    if (!entry || entry.closed) return;
+    entry.closed = true;
+    const idx = layers.indexOf(entry);
+    if (idx >= 0) layers.splice(idx, 1);
+    entry.root.classList.remove('open');
+    if (!layers.length) document.body.classList.remove('locked');
+    setTimeout(() => {
+      entry.root.remove();
+      if (typeof entry.opts.onClose === 'function') entry.opts.onClose();
+    }, 320);
+    if (!fromHistory && window.App && App.onLayerClose) App.onLayerClose(entry);
+  }
+
+  function closeTop(opts) {
+    const top = layers[layers.length - 1];
+    if (!top) return false;
+    if (opts && opts.fromHistory) { dismiss(top, true); return true; }
+    if (top.opts && top.opts.dismissible === false && !(opts && opts.force)) return false;
+    dismiss(top, false);
+    return true;
+  }
+
+  /* Bottom sheet */
+  function sheet(opts) {
+    const o = opts || {};
+    const sub = o.sub ? `<div class="sheet-sub">${o.sub}</div>` : '';
+    const foot = o.footer ? `<div class="sheet-foot">${o.footer}</div>` : '';
+    const html = `
+      <div class="backdrop" data-action="close-sheet"></div>
+      <section class="sheet${o.autosize ? ' autosize' : ''}" role="dialog" aria-modal="true" aria-label="${esc(o.title || '')}">
+        <div class="sheet-handle"></div>
+        <div class="sheet-head">
+          <div class="grow"><div class="sheet-title">${o.title || ''}</div>${sub}</div>
+          <button class="sheet-close" type="button" data-action="close-sheet" aria-label="Cerrar">${ic('x')}</button>
+        </div>
+        <div class="sheet-body">${o.body || ''}</div>
+        ${foot}
+      </section>`;
+    const entry = openLayer(html, { kind: 'sheet', dismissible: o.dismissible !== false, onClose: o.onClose });
+    const handle = {
+      entry,
+      el: entry.root,
+      sheetEl: entry.root.querySelector('.sheet'),
+      bodyEl: entry.root.querySelector('.sheet-body'),
+      footEl: entry.root.querySelector('.sheet-foot'),
+      close() { dismiss(entry, false); },
+      setBody(htmlBody) { handle.bodyEl.innerHTML = htmlBody; icons(handle.bodyEl); },
+    };
+    return handle;
+  }
+
+  /* Diálogo de confirmación */
+  function confirmDialog(opts) {
+    const o = Object.assign({ title: '¿Confirmar?', message: '', confirmText: 'Confirmar', cancelText: 'Cancelar', tone: 'primary', icon: 'help-circle' }, opts);
+    const toneCls = o.tone === 'rose' || o.tone === 'danger' ? ' rose' : (o.tone === 'amber' ? ' amber' : '');
+    const okCls = (o.tone === 'rose' || o.tone === 'danger') ? 'btn btn-danger' : 'btn btn-primary';
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (val) => { if (settled) return; settled = true; resolve(val); };
+      const html = `
+        <div class="backdrop"></div>
+        <div class="dialog" role="alertdialog" aria-modal="true" aria-label="${esc(o.title)}">
+          <div class="dialog-ic${toneCls}">${ic(o.icon)}</div>
+          <h3>${esc(o.title)}</h3>
+          <p>${esc(o.message)}</p>
+          <div class="dialog-actions">
+            <button type="button" class="btn btn-neutral" data-x="cancel">${esc(o.cancelText)}</button>
+            <button type="button" class="${okCls}" data-x="ok">${esc(o.confirmText)}</button>
+          </div>
+        </div>`;
+      const entry = openLayer(html, { kind: 'dialog', onClose: () => done(false) });
+      entry.root.querySelector('[data-x="cancel"]').addEventListener('click', () => { done(false); dismiss(entry, false); });
+      entry.root.querySelector('[data-x="ok"]').addEventListener('click', () => { done(true); dismiss(entry, false); });
+      entry.root.querySelector('.backdrop').addEventListener('click', () => { done(false); dismiss(entry, false); });
+    });
+  }
+
+  /* Diálogo de entrada de texto / número */
+  function promptDialog(opts) {
+    const o = Object.assign({ title: 'Ingresar valor', message: '', label: '', value: '', placeholder: '', confirmText: 'Aceptar', cancelText: 'Cancelar', type: 'text', min: null, step: null, inputmode: null, suffix: null, autofocus: true }, opts);
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (val) => { if (settled) return; settled = true; resolve(val); };
+      const attrs = [
+        `type="${o.type}"`, `id="ui-prompt-input"`, `class="input num"`, `value="${esc(o.value)}"`,
+        o.placeholder ? `placeholder="${esc(o.placeholder)}"` : '',
+        o.min != null ? `min="${o.min}"` : '', o.step != null ? `step="${o.step}"` : '',
+        o.inputmode ? `inputmode="${o.inputmode}"` : '',
+        'autocomplete="off"', 'enterkeyhint="done"',
+      ].filter(Boolean).join(' ');
+      const body = `
+        <div class="sheet-stack-body">
+          ${o.message ? `<div class="form-note">${esc(o.message)}</div>` : ''}
+          <div class="field">
+            ${o.label ? `<label for="ui-prompt-input">${esc(o.label)}</label>` : ''}
+            ${o.suffix ? `<div class="input-row"><input ${attrs.replace('class="input num"', '')} /><span class="suffix">${esc(o.suffix)}</span></div>` : `<input ${attrs} />`}
+          </div>
+          <div class="form-note t-rose" id="ui-prompt-err" hidden></div>
+        </div>`;
+      const foot = `
+        <button type="button" class="btn btn-neutral" data-x="cancel">${esc(o.cancelText)}</button>
+        <button type="button" class="btn btn-primary" data-x="ok">${esc(o.confirmText)}</button>`;
+      const entry = openLayer(`
+        <div class="backdrop" data-action="close-sheet"></div>
+        <section class="sheet autosize" role="dialog" aria-modal="true" aria-label="${esc(o.title)}">
+          <div class="sheet-handle"></div>
+          <div class="sheet-head">
+            <div class="grow"><div class="sheet-title">${esc(o.title)}</div></div>
+            <button class="sheet-close" type="button" data-action="close-sheet" aria-label="Cerrar">${ic('x')}</button>
+          </div>
+          <div class="sheet-body">${body}</div>
+          <div class="sheet-foot">${foot}</div>
+        </section>`, { kind: 'sheet', onClose: () => done(null) });
+
+      const input = entry.root.querySelector('#ui-prompt-input');
+      const errEl = entry.root.querySelector('#ui-prompt-err');
+      const submit = () => {
+        const raw = String(input.value == null ? '' : input.value).trim();
+        if (o.type === 'number') {
+          const n = Number(raw);
+          if (raw === '' || !isFinite(n)) { errEl.textContent = 'Escribe un número válido.'; errEl.hidden = false; input.focus(); return; }
+          if (o.min != null && n < o.min) { errEl.textContent = `El valor mínimo es ${o.min}.`; errEl.hidden = false; input.focus(); return; }
+          done(raw); dismiss(entry, false); return;
+        }
+        done(raw); dismiss(entry, false);
+      };
+      entry.root.querySelector('[data-x="ok"]').addEventListener('click', submit);
+      entry.root.querySelector('[data-x="cancel"]').addEventListener('click', () => { done(null); dismiss(entry, false); });
+      input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); submit(); } });
+      input.addEventListener('input', () => { errEl.hidden = true; });
+      if (o.autofocus) setTimeout(() => { try { input.focus(); input.select && input.select(); } catch (e) {} }, 320);
+    });
+  }
+
+  /* Selector de opciones (lista en bottom sheet) */
+  function choose(opts) {
+    const o = Object.assign({ title: 'Elegir opción', sub: '', options: [] }, opts);
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (val) => { if (settled) return; settled = true; resolve(val); };
+      const body = `<div class="sheet-stack-body">` + o.options.map((op, i) => `
+        <button type="button" class="opt-row" data-x="${i}">
+          <span class="row-ic ${op.tone || 'neutral'}">${ic(op.icon || 'circle')}</span>
+          <span class="grow"><span class="row-title">${esc(op.label)}</span>${op.desc ? `<span class="row-meta">${esc(op.desc)}</span>` : ''}</span>
+          ${ic('chevron-right', 'chev-right')}
+        </button>`).join('') + `</div>`;
+      const entry = openLayer(`
+        <div class="backdrop" data-action="close-sheet"></div>
+        <section class="sheet autosize" role="dialog" aria-modal="true" aria-label="${esc(o.title)}">
+          <div class="sheet-handle"></div>
+          <div class="sheet-head">
+            <div class="grow"><div class="sheet-title">${esc(o.title)}</div>${o.sub ? `<div class="sheet-sub">${esc(o.sub)}</div>` : ''}</div>
+            <button class="sheet-close" type="button" data-action="close-sheet" aria-label="Cerrar">${ic('x')}</button>
+          </div>
+          <div class="sheet-body">${body}</div>
+        </section>`, { kind: 'sheet', onClose: () => done(null) });
+      entry.root.querySelectorAll('[data-x]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const op = o.options[Number(btn.dataset.x)];
+          done(op ? op.value : null);
+          dismiss(entry, false);
+        });
+      });
+    });
+  }
+
+  /* ---------- Toast ---------- */
+  function toast(msg, type) {
+    const root = document.getElementById('toast-root');
+    if (!root) return;
+    const t = type || 'success';
+    const iconName = t === 'error' ? 'alert-circle' : t === 'warning' ? 'alert-triangle' : t === 'info' ? 'info' : 'check-circle-2';
+    const el = document.createElement('div');
+    el.className = 'toast ' + (t === 'success' ? '' : t);
+    el.innerHTML = `${ic(iconName)}<span></span>`;
+    el.querySelector('span').textContent = String(msg || '');
+    root.appendChild(el);
+    icons(el);
+    while (root.children.length > 3) root.removeChild(root.firstElementChild);
+    const id = ++toastSeq;
+    setTimeout(() => {
+      if (!el.parentNode) return;
+      el.classList.add('out');
+      setTimeout(() => el.remove(), 220);
+    }, t === 'error' ? 4200 : 3000);
+    return id;
+  }
+
+  /* ---------- Bloques HTML reutilizables ---------- */
+  function fitClass(text, smLen, xsLen) {
+    const s = String(text == null ? '' : text);
+    if (s.length > (xsLen || 20)) return ' xs';
+    if (s.length > (smLen || 16)) return ' sm';
+    return '';
+  }
+
+  function kpi(opts) {
+    const o = Object.assign({ label: '', value: '', sub: '', icon: '', tone: 'green', span: false, valueClass: '' }, opts);
+    const v = String(o.value == null ? '' : o.value);
+    const size = fitClass(v.replace(/<[^>]*>/g, ''), 9, 12);
+    return `<div class="kpi tone-${o.tone}${o.span ? ' span2' : ''}">
+      <div class="kpi-top">${o.icon ? `<span class="kpi-ic">${ic(o.icon)}</span>` : ''}<span class="kpi-label">${esc(o.label)}</span></div>
+      <div class="kpi-value num${size}${o.valueClass ? ' ' + o.valueClass : ''}">${v}</div>
+      ${o.sub ? `<div class="kpi-sub">${o.sub}</div>` : ''}
+    </div>`;
+  }
+
+  function badge(text, tone, iconName) {
+    return `<span class="badge ${tone || 'neutral'}">${iconName ? ic(iconName) : ''}${esc(text)}</span>`;
+  }
+
+  function progress(pct, tone) {
+    const p = Math.max(0, Math.min(100, Number(pct) || 0));
+    return `<div class="progress${tone ? ' ' + tone : ''}"><i style="width:${p}%"></i></div>`;
+  }
+
+  function empty(opts) {
+    const o = Object.assign({ icon: 'inbox', title: 'Sin datos', text: '', action: '' }, opts);
+    return `<div class="empty">
+      <div class="empty-ic">${ic(o.icon)}</div>
+      <h3>${esc(o.title)}</h3>
+      ${o.text ? `<p>${esc(o.text)}</p>` : ''}
+      ${o.action || ''}
+    </div>`;
+  }
+
+  function searchBox(placeholder) {
+    return `<div class="search">${ic('search')}<input type="search" data-search-input placeholder="${esc(placeholder || 'Buscar...')}" autocomplete="off" enterkeyhint="search" /></div>`;
+  }
+
+  function searchEmpty(text) {
+    return `<div class="empty search-empty" data-search-empty hidden>
+      <div class="empty-ic">${ic('search-x')}</div>
+      <h3>Sin resultados</h3>
+      <p>${esc(text || 'Prueba con otro término de búsqueda.')}</p>
+    </div>`;
+  }
+
+  function skeleton() {
+    return `<div class="screen" aria-busy="true" aria-label="Cargando">
+      <div class="skeleton" style="height:118px;border-radius:28px"></div>
+      <div class="kpi-grid">
+        <div class="skeleton" style="height:104px;border-radius:22px"></div>
+        <div class="skeleton" style="height:104px;border-radius:22px"></div>
+      </div>
+      <div class="skeleton" style="height:22px;width:45%"></div>
+      <div class="skeleton" style="height:84px;border-radius:22px"></div>
+      <div class="skeleton" style="height:84px;border-radius:22px"></div>
+      <div class="skeleton" style="height:84px;border-radius:22px"></div>
+    </div>`;
+  }
+
+  function alertTone(text, tone, iconName) {
+    return `<div class="alert ${tone || 'neutral'}">${ic(iconName || 'info')}<div class="alert-body">${text}</div></div>`;
+  }
+
+  /* ---------- Respaldo: pegar/ copiar JSON (fallback WebView sin descargas) ---------- */
+  function backupFallback(data, filename) {
+    const boxId = 'bk-json-' + Date.now();
+    const s = sheet({
+      title: 'Respaldo de datos',
+      sub: `Copia este contenido y guárdalo como ${esc(filename)}`,
+      body: `<div class="sheet-stack-body">
+        <div class="form-note">Tu dispositivo no permite descargar archivos directamente. Pulsa <b>Copiar</b> y pega el contenido en una nota o archivo, o compártelo desde el menú.</div>
+        <textarea id="${boxId}" class="input" rows="9" readonly style="height:auto;padding:12px 14px;font-family:ui-monospace,monospace;font-size:12px;line-height:1.4">${esc(data)}</textarea>
+      </div>`,
+    });
+    const ta = s.el.querySelector('#' + boxId);
+    ta.addEventListener('focus', () => ta.select());
+  }
+
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(text); return true; }
+    } catch (e) { /* fallback */ }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch (e) { return false; }
+  }
+
+  /* ---------- Gráficos ---------- */
+  function cssVar(name, fallback) {
+    try {
+      const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+      return v || fallback;
+    } catch (e) { return fallback; }
+  }
+  function chartTheme() {
+    return {
+      text: cssVar('--text-2', '#64736C'),
+      grid: cssVar('--border', 'rgba(15,27,23,.07)'),
+      surface: cssVar('--surface', '#FFFFFF'),
+      primary: '#12A47C', blue: '#4C8DFF', amber: '#F2B84B', rose: '#E5484D', violet: '#8B7CF6',
+    };
+  }
+  function destroyCharts() {
+    Object.keys(charts).forEach((k) => {
+      try { charts[k].destroy(); } catch (e) {}
+      delete charts[k];
+    });
+  }
+  function chart(canvasId, config) {
+    if (!window.Chart) return null;
+    const el = document.getElementById(canvasId);
+    if (!el) return null;
+    if (charts[canvasId]) { try { charts[canvasId].destroy(); } catch (e) {} delete charts[canvasId]; }
+    try {
+      Chart.defaults.font.family = getComputedStyle(document.body).fontFamily || 'system-ui, sans-serif';
+      Chart.defaults.font.size = 11;
+      const c = new Chart(el, config);
+      charts[canvasId] = c;
+      return c;
+    } catch (e) {
+      console.warn('Chart error', e);
+      return null;
+    }
+  }
+
+  function chartBaseOptions(th) {
+    return {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: 'rgba(15,27,23,0.94)', titleColor: '#FFFFFF', bodyColor: '#ECF3F0',
+          padding: 10, cornerRadius: 12, boxPadding: 4, displayColors: true,
+        },
+      },
+      scales: {
+        x: { grid: { display: false }, border: { display: false }, ticks: { color: th.text, maxTicksLimit: 5, maxRotation: 0, font: { size: 10.5 } } },
+        y: { grid: { color: th.grid }, border: { display: false }, ticks: { color: th.text, maxTicksLimit: 5, font: { size: 10.5 }, callback: (v) => fmtCompact(v) } },
+      },
+    };
+  }
+
+  /* ---------- Exposición ---------- */
+  window.UI = {
+    icons, toast, sheet, confirm: confirmDialog, prompt: promptDialog, choose, chooseSheet: choose,
+    kpi, badge, progress, empty, searchBox, searchEmpty, skeleton, alert: alertTone,
+    backupFallback, copyText,
+    fitClass,
+    hasLayers: () => layers.length > 0,
+    layerCount: () => layers.length,
+    closeLayer: (opts) => closeTop(opts),
+    closeFromHistory: () => closeTop({ fromHistory: true }),
+    topLayer: () => layers[layers.length - 1] || null,
+    destroyCharts, chart, chartTheme, chartBaseOptions,
+    layerClose: () => {},
+  };
+})();

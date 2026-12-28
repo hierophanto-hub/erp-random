@@ -558,7 +558,20 @@
     // PRODUCTS
     if (p === "/api/products" && method === "GET") {
       recalcAllProducts();
-      return jsonResp((DB.productos || []).filter((x) => (x.activo ?? 1) === 1).sort((a, b) => a.nombre.localeCompare(b.nombre)));
+      const rows = (DB.productos || []).filter((x) => (x.activo ?? 1) === 1).sort((a, b) => a.nombre.localeCompare(b.nombre));
+      // Mismos campos derivados que backend_api.list_products (valoración landed, reposición, etc.)
+      return jsonResp(rows.map((x) => {
+        const lc = getLandedBreakdown(x.sku);
+        return {
+          ...x,
+          costo_promedio_landed: Number(lc.landed.toFixed(4)),
+          costo_compra_prom: Number(lc.avg_buy.toFixed(4)),
+          flete_prom: Number(lc.avg_freight.toFixed(4)),
+          costo_ultimo_compra: Number(lc.last_buy.toFixed(4)),
+          flete_ultimo: Number(lc.last_freight.toFixed(4)),
+          costo_reposicion_landed: Number(lc.last_landed.toFixed(4)),
+        };
+      }));
     }
     if (p === "/api/products" && method === "POST") {
       const sku = String(body.sku || "").trim();
@@ -589,11 +602,23 @@
     if (p === "/api/sales" && method === "GET") {
       const s = q("start"), e = q("end"), est = q("estado");
       const pmap = Object.fromEntries((DB.productos || []).map((x) => [x.sku, x.nombre]));
-      const rows = (DB.ventas || [])
-        .filter((v) => inRange(v.fecha, s, e) && (!est || est === "ALL" || v.estado_pago === est))
+      const allRows = (DB.ventas || [])
+        .filter((v) => inRange(v.fecha, s, e))
         .map((v) => ({ ...v, producto_nombre: pmap[v.sku] || v.sku, total: Number(v.cantidad) * Number(v.precio_unitario), utilidad: Number(v.cantidad) * (Number(v.precio_unitario) - Number(v.costo_historico || 0)) }))
         .sort((a, b) => (a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : b.id - a.id));
-      return jsonResp(rows);
+      const totalPeriodo = allRows.reduce((t, r) => t + r.total, 0);
+      const utilPeriodo = allRows.reduce((t, r) => t + r.utilidad, 0);
+      const porCobrar = allRows.filter((r) => r.estado_pago === "Pendiente").reduce((t, r) => t + r.total, 0);
+      const items = !est || est === "ALL" ? allRows : allRows.filter((r) => r.estado_pago === est);
+      return jsonResp({
+        items,
+        summary: {
+          total_periodo: Number(totalPeriodo.toFixed(2)),
+          utilidad_periodo: Number(utilPeriodo.toFixed(2)),
+          por_cobrar: Number(porCobrar.toFixed(2)),
+          count: allRows.length,
+        },
+      });
     }
     if (p === "/api/sales" && method === "POST") {
       const fecha = normDate(body.fecha);
@@ -689,10 +714,23 @@
     // EXPENSES
     if (p === "/api/expenses" && method === "GET") {
       const s = q("start"), e = q("end"), t = q("tipo");
-      const rows = (DB.gastos || [])
-        .filter((g) => inRange(g.fecha, s, e) && (!t || t === "ALL" || g.tipo === t))
+      const allRows = (DB.gastos || [])
+        .filter((g) => inRange(g.fecha, s, e))
         .sort((a, b) => (a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : b.id - a.id));
-      return jsonResp(rows);
+      const fijos = allRows.filter((g) => g.tipo === "Fijo").reduce((a, g) => a + Number(g.monto || 0), 0);
+      const variables = allRows.filter((g) => g.tipo !== "Fijo").reduce((a, g) => a + Number(g.monto || 0), 0);
+      const total = fijos + variables;
+      const docSum = allRows.filter((g) => g.documentado).reduce((a, g) => a + Number(g.monto || 0), 0);
+      const items = !t || t === "ALL" ? allRows : allRows.filter((g) => g.tipo === t);
+      return jsonResp({
+        items,
+        summary: {
+          total: Number(total.toFixed(2)),
+          fijos: Number(fijos.toFixed(2)),
+          variables: Number(variables.toFixed(2)),
+          doc_pct: total > 0 ? Number(((docSum / total) * 100).toFixed(1)) : 100,
+        },
+      });
     }
     if (p === "/api/expenses" && method === "POST") {
       const fecha = normDate(body.fecha);
@@ -745,9 +783,13 @@
       const byDay = {};
       for (const v of DB.ventas || []) {
         if (!inRange(v.fecha, s, e)) continue;
-        byDay[v.fecha] = (byDay[v.fecha] || 0) + Number(v.cantidad) * Number(v.precio_unitario);
+        const tot = Number(v.cantidad) * Number(v.precio_unitario);
+        const ut = Number(v.cantidad) * (Number(v.precio_unitario) - Number(v.costo_historico || 0));
+        if (!byDay[v.fecha]) byDay[v.fecha] = { ventas: 0, utilidad: 0 };
+        byDay[v.fecha].ventas += tot;
+        byDay[v.fecha].utilidad += ut;
       }
-      const trend = Object.keys(byDay).sort().map((f) => ({ fecha: f, total: byDay[f] }));
+      const trend = Object.keys(byDay).sort().map((f) => ({ fecha: f, total: byDay[f].ventas, ventas: byDay[f].ventas, utilidad: byDay[f].utilidad }));
       const lowStock = (DB.productos || []).filter((x) => (x.activo ?? 1) === 1 && Number(x.stock_actual || 0) <= Number(x.stock_min || 0));
       return jsonResp({ ...pf, trend, low_stock: lowStock, efectivo_total: cf.saldo_final, reserva_onat: cf.reserva_onat, efectivo_libre: cf.efectivo_libre });
     }
@@ -1022,12 +1064,35 @@
 
   // Helpers de respaldo / restauración para Android
   window.ERP_BACKUP = {
-    exportJson: function () {
-      const blob = new Blob([JSON.stringify(DB, null, 2)], { type: "application/json" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = `erp_cuba_pro_respaldo_${todayIso()}.json`;
-      a.click();
+    exportJson: async function () {
+      const data = JSON.stringify(DB, null, 2);
+      const filename = `erp_cuba_pro_respaldo_${todayIso()}.json`;
+      const P = window.Capacitor && window.Capacitor.Plugins;
+      if (P && P.Filesystem && P.Share) {
+        let uri = null;
+        try {
+          const res = await P.Filesystem.writeFile({ path: filename, data, directory: "CACHE", encoding: "utf8" });
+          uri = res && res.uri;
+        } catch (e) { uri = null; }
+        if (uri) {
+          try {
+            await P.Share.share({ title: "Respaldo ERP Cuba Pro", text: "Respaldo de datos ERP Cuba Pro", url: uri, dialogTitle: "Guardar o compartir respaldo" });
+          } catch (e) { /* usuario canceló */ }
+          return;
+        }
+      }
+      try {
+        const blob = new Blob([data], { type: "application/json" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = filename;
+        a.rel = "noopener";
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+        return;
+      } catch (e) { /* sin descargas disponibles */ }
+      if (window.UI && UI.backupFallback) UI.backupFallback(data, filename);
     },
     importJson: function (file) {
       const r = new FileReader();
