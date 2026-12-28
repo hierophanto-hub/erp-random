@@ -1,4 +1,4 @@
-/* ERP Cuba Pro — Pantalla Análisis (producto, cartera GMROI y ficha de costos) */
+/* Menta ERP Cuba — Pantalla Análisis (producto, cartera GMROI y ficha de costos) */
 (function () {
   'use strict';
 

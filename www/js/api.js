@@ -1,4 +1,4 @@
-/* ERP Cuba Pro — Capa de datos y utilidades compartidas (Fase rediseño) */
+/* Menta ERP Cuba — Capa de datos y utilidades compartidas (Fase rediseño) */
 (function () {
   'use strict';
 

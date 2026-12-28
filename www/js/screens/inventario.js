@@ -1,4 +1,4 @@
-/* ERP Cuba Pro — Pantalla Inventario (Productos) */
+/* Menta ERP Cuba — Pantalla Inventario (Productos) */
 (function () {
   'use strict';
 

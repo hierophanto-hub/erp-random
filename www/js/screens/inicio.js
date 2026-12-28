@@ -1,4 +1,4 @@
-/* ERP Cuba Pro — Pantalla Inicio (Dashboard) */
+/* Menta ERP Cuba — Pantalla Inicio (Dashboard) */
 (function () {
   'use strict';
 

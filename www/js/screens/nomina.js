@@ -1,4 +1,4 @@
-/* ERP Cuba Pro — Pantalla Nómina (pagos y trabajadores) */
+/* Menta ERP Cuba — Pantalla Nómina (pagos y trabajadores) */
 (function () {
   'use strict';
 

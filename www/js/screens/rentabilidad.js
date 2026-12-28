@@ -1,4 +1,4 @@
-/* ERP Cuba Pro — Pantalla Rentabilidad */
+/* Menta ERP Cuba — Pantalla Rentabilidad */
 (function () {
   'use strict';
 

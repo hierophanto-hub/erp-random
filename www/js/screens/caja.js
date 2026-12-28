@@ -1,4 +1,4 @@
-/* ERP Cuba Pro — Pantalla Caja (flujo de efectivo, NCC2, pagos ONAT) */
+/* Menta ERP Cuba — Pantalla Caja (flujo de efectivo, NCC2, pagos ONAT) */
 (function () {
   'use strict';
 

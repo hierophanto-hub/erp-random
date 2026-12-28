@@ -1,6 +1,6 @@
-# ERP Cuba Pro — Proyecto Android 100% Offline (Capacitor)
+# Menta ERP Cuba — Proyecto Android 100% Offline (Capacitor)
 
-Este proyecto empaqueta **ERP Cuba Pro** como una aplicación Android nativa (`.apk`) que funciona **sin internet, sin servidor y sin PC**.
+Este proyecto empaqueta **Menta ERP Cuba** como una aplicación Android nativa (`.apk`) que funciona **sin internet, sin servidor y sin PC**.
 
 Ya incluye precargada la base de datos de prueba saludable **Mercado Central Habana 2026** (`www/js/seed_data.js`), con el año completo en ganancias, inventario, ventas, compras, gastos, **7 trabajadores en nómina** (pagos mensual, quincenal, semanal y diario), **132 pagos de nómina** vinculados a gastos y **3 escenarios guardados de Declaración Jurada**.
 
@@ -12,8 +12,8 @@ Ya incluye precargada la base de datos de prueba saludable **Mercado Central Hab
 2. Sube **todo el contenido** de esta carpeta (incluyendo la carpeta oculta `.github/`).
 3. Entra a la pestaña **Actions** del repositorio.
 4. Verás ejecutarse el flujo **Build Android APK** (o ejecútalo manualmente con **Run workflow**).
-5. Al terminar (~3–5 minutos), abre la ejecución y descarga el artefacto **`erp-cuba-pro-debug-apk`**.
-6. Descomprime el archivo, pasa `app-debug.apk` al teléfono Android e instálalo (activa *"Instalar aplicaciones desconocidas"* si Android lo solicita).
+5. Al terminar (~3–5 minutos), abre la ejecución y descarga el artefacto **`menta-erp-cuba-debug-apk`**.
+6. Descomprime el archivo, pasa `app-debug.apk` (o `Menta-ERP-Cuba-debug.apk`) al teléfono Android e instálalo (activa *"Instalar aplicaciones desconocidas"* si Android lo solicita).
 
 ---
 
@@ -47,7 +47,7 @@ Dentro de la app, en **Config. Fiscal → Respaldo Offline (Android / Local)** t
 
 ## Estructura del proyecto
 
-- `www/index.html` — Interfaz completa de ERP Cuba Pro adaptada a móvil/tablet.
+- `www/index.html` — Interfaz completa de Menta ERP Cuba adaptada a móvil/tablet.
 - `www/js/offline_api.js` — Backend ligero en JavaScript que reemplaza a FastAPI + SQLite de forma 100% offline.
 - `www/js/seed_data.js` — Datos demo saludables 2026 exportados desde `erp_demo_completa_2026.db`.
 - `www/vendor/` — Tailwind CSS, Chart.js y Lucide Icons en local (sin CDN).

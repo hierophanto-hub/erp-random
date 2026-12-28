@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * ERP Cuba Pro — Parche nativo de Android aplicado en CI después de `npx cap add/sync android`.
+ * Menta ERP Cuba — Parche nativo de Android aplicado en CI después de `npx cap add/sync android`.
  *
  * Objetivo: pantalla completa real (edge-to-edge) sin bandas negras en la barra de estado
  * ni en la barra de gestos, con colores e iconos que siguen el tema claro/oscuro de la app.
@@ -45,6 +45,7 @@ const mainActivity = `package ${pkg};
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.View;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 
@@ -59,7 +60,7 @@ import com.getcapacitor.BridgeActivity;
 import java.util.Locale;
 
 /**
- * Shell nativo edge-to-edge de ERP Cuba Pro.
+ * Shell nativo edge-to-edge de Menta ERP Cuba.
  * La WebView ocupa toda la pantalla; las barras del sistema son transparentes y los
  * insets reales se comunican al frontend mediante el bridge "ERPAndroid".
  */
@@ -67,6 +68,8 @@ public class MainActivity extends BridgeActivity {
 
     private static final String COLOR_LIGHT = "#F4F7F6";
     private static final String COLOR_DARK = "#0B1210";
+    // Mismo verde del splash nativo/web: evita un destello claro mientras carga la WebView
+    private static final String COLOR_SPLASH = "#0E8E6B";
 
     private volatile float insetTop = 0f;
     private volatile float insetBottom = 0f;
@@ -81,7 +84,9 @@ public class MainActivity extends BridgeActivity {
         density = getResources().getDisplayMetrics().density;
         setupEdgeToEdge();
         if (bridge != null && bridge.getWebView() != null) {
-            bridge.getWebView().setBackgroundColor(Color.parseColor(COLOR_LIGHT));
+            bridge.getWebView().setBackgroundColor(Color.parseColor(COLOR_SPLASH));
+            // Sin sobregiro/rebote ni resplandor de borde: scroll fluido también cuando el contenido no desborda
+            bridge.getWebView().setOverScrollMode(View.OVER_SCROLL_NEVER);
             bridge.getWebView().addJavascriptInterface(new NativeShell(), "ERPAndroid");
         }
     }
@@ -198,9 +203,13 @@ const stylesXml = `<?xml version="1.0" encoding="utf-8"?>
     </style>
 
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
+        <!-- Fondo verde Menta del splash (pre-Android 12 usa el PNG degradado) -->
         <item name="android:background">@drawable/splash</item>
-        <item name="android:statusBarColor">@color/erp_bg</item>
-        <item name="android:navigationBarColor">@color/erp_bg</item>
+        <item name="android:windowBackground">@drawable/splash</item>
+        <item name="windowSplashScreenBackground">@color/erp_splash</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 </resources>
 `;
@@ -209,6 +218,7 @@ const colorsXml = `<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="erp_bg">#F4F7F6</color>
     <color name="erp_bg_dark">#0B1210</color>
+    <color name="erp_splash">#0E8E6B</color>
 </resources>
 `;
 
@@ -218,6 +228,16 @@ fs.mkdirSync(resValues, { recursive: true });
 fs.writeFileSync(mainActivityPath, mainActivity, 'utf8');
 fs.writeFileSync(path.join(resValues, 'styles.xml'), stylesXml, 'utf8');
 fs.writeFileSync(path.join(resValues, 'colors.xml'), colorsXml, 'utf8');
+// Nombre visible de la app (lanzador, Ajustes, título de actividad)
+const stringsXml = `<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Menta ERP Cuba</string>
+    <string name="title_activity_main">Menta ERP Cuba</string>
+    <string name="package_name">${pkg}</string>
+    <string name="custom_url_scheme">${pkg}</string>
+</resources>
+`;
+fs.writeFileSync(path.join(resValues, 'strings.xml'), stringsXml, 'utf8');
 
 /* Iconos y splash propios (Menta Aqua): reemplazan los recursos por defecto de Capacitor */
 const assetRoot = path.join(root, 'scripts', 'assets');
@@ -288,5 +308,5 @@ if (patchedGradle !== gradle) {
 
 console.log('[patch-android] MainActivity parcheada:', path.relative(root, mainActivityPath));
 console.log('[patch-android] styles.xml y colors.xml actualizados (fondo claro, barras transparentes)');
-console.log(`[patch-android] Iconos y splash propios aplicados (${copiedAssets} archivos)`);
+console.log(`[patch-android] Iconos y splash Menta ERP Cuba aplicados (${copiedAssets} archivos)`);
 console.log(`[patch-android] Firma estable aplicada · versionCode ${versionCode} · versionName ${versionName}`);

@@ -1,4 +1,4 @@
-/* ERP Cuba Pro — Pantalla Compras y Fletes */
+/* Menta ERP Cuba — Pantalla Compras y Fletes */
 (function () {
   'use strict';
 

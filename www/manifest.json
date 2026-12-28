@@ -1,7 +1,7 @@
 {
-  "name": "ERP Cuba Pro",
-  "short_name": "ERP Cuba",
-  "description": "Gestión integral TCP, MIPYME y CNA 100% offline",
+  "name": "Menta ERP Cuba",
+  "short_name": "Menta ERP",
+  "description": "Menta ERP Cuba · Gestión integral TCP, MIPYME y CNA 100% offline",
   "start_url": "./index.html",
   "display": "standalone",
   "orientation": "any",

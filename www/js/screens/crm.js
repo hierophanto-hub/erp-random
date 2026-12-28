@@ -1,4 +1,4 @@
-/* ERP Cuba Pro — Pantalla Clientes (CRM) */
+/* Menta ERP Cuba — Pantalla Clientes (CRM) */
 (function () {
   'use strict';
 

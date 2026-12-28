@@ -1,4 +1,4 @@
-/* ERP Cuba Pro — Motor Offline (100% local para Android Capacitor / WebView)
+/* Menta ERP Cuba — Motor Offline (100% local para Android Capacitor / WebView)
  * Reemplaza las llamadas /api/* de FastAPI operando sobre localStorage
  * con los mismos cálculos fiscales, de costos, nómina y DJ de database.py.
  */
@@ -272,7 +272,7 @@
     const e = DB.empresa_config[0] || {
       id: 1,
       tipo_entidad: "MIPYME",
-      nombre: "ERP Cuba Pro",
+      nombre: "Menta ERP Cuba",
       nit: "",
       moneda: "CUP",
       margen_max_legal: 30,
@@ -1498,8 +1498,8 @@
   window.ERP_BACKUP = {
     exportJson: async function () {
       const data = JSON.stringify(DB, null, 2);
-      const filename = `erp_cuba_pro_respaldo_${todayIso()}.json`;
-      const res = await deliverFile(data, filename, "Respaldo ERP Cuba Pro", "Respaldo de datos ERP Cuba Pro");
+      const filename = `menta_erp_cuba_respaldo_${todayIso()}.json`;
+      const res = await deliverFile(data, filename, "Respaldo Menta ERP Cuba", "Respaldo de datos Menta ERP Cuba");
       if (res.status !== "cancelled") {
         const m = readBackupMeta();
         m.lastExportAt = new Date().toISOString();
@@ -1612,7 +1612,7 @@
         if (raw == null) raw = localStorage.getItem(STORE_KEY);
       } catch (_) {}
       if (raw == null) throw new Error("La copia de la base dañada ya no está disponible.");
-      return deliverFile(raw, `erp_cuba_pro_base_danada_${todayIso()}.txt`, "Base dañada ERP Cuba Pro", "Copia cruda de la base dañada");
+      return deliverFile(raw, `menta_erp_cuba_base_danada_${todayIso()}.txt`, "Base dañada Menta ERP Cuba", "Copia cruda de la base dañada");
     },
     discardCorrupt: function () {
       try { localStorage.removeItem(STORE_KEY); } catch (_) {}

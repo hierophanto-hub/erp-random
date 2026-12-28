@@ -1,4 +1,4 @@
-/* ERP Cuba Pro — Pantalla Configuración Fiscal (perfil, año, impuestos, respaldo) */
+/* Menta ERP Cuba — Pantalla Configuración Fiscal (perfil, año, impuestos, respaldo) */
 (function () {
   'use strict';
 

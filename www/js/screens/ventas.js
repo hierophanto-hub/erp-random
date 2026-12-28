@@ -1,4 +1,4 @@
-/* ERP Cuba Pro — Pantalla Ventas (y hoja de cobro/pago compartida con Compras) */
+/* Menta ERP Cuba — Pantalla Ventas (y hoja de cobro/pago compartida con Compras) */
 (function () {
   'use strict';
 

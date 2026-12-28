@@ -1,4 +1,4 @@
-/* ERP Cuba Pro — Pantalla Gastos */
+/* Menta ERP Cuba — Pantalla Gastos */
 (function () {
   'use strict';
 

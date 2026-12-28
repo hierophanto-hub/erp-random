@@ -1,4 +1,4 @@
-/* ERP Cuba Pro — Componentes de interfaz: bottom sheets, diálogos, toasts, gráficos */
+/* Menta ERP Cuba — Componentes de interfaz: bottom sheets, diálogos, toasts, gráficos */
 (function () {
   'use strict';
 
@@ -613,15 +613,16 @@
       let settled = false;
       const done = (val) => { if (settled) return; settled = true; resolve(val); };
       const items = Array.isArray(o.items) ? o.items : [];
-      const itemsHtml = items.map((it, i) => `<button type="button" class="qm-item" data-qm="${i}" role="menuitem">
-        <span class="qm-label">${esc(it.label || '')}</span>
-        <span class="q-ic ${esc(it.tone || '')}">${ic(it.icon || 'plus')}</span>
-      </button>`).join('');
+      const itemsHtml = items.map((it, i) => {
+        const delay = Math.max(0, items.length - 1 - i) * 42;
+        return `<button type="button" class="qm-fab-item" data-qm="${i}" role="menuitem" style="--d:${delay}ms" aria-label="${esc(it.label || '')}">
+          <span class="qm-fab-label">${esc(it.label || '')}</span>
+          <span class="qm-fab-btn">${ic(it.icon || 'plus')}</span>
+        </button>`;
+      }).join('');
       const html = `<div class="backdrop" data-action="close-sheet"></div>
-        <div class="qm-wrap" role="menu" aria-label="${esc(o.title)}">
-          <div class="qm-title">${esc(o.title)}</div>
-          <div class="qm-card">${itemsHtml}</div>
-        </div>`;
+        <button type="button" class="qm-fab-close" data-action="close-sheet" aria-label="Cerrar menú">${ic('plus')}</button>
+        <div class="qm-fab-items" role="menu" aria-label="${esc(o.title)}">${itemsHtml}</div>`;
       const entry = openLayer(html, { kind: 'quick', layerClass: 'quick-layer', onClose: () => done(null) });
       entry.root.querySelectorAll('[data-qm]').forEach((btn) => {
         btn.addEventListener('click', (ev) => {
@@ -644,6 +645,7 @@
     root.innerHTML = html;
     layerRoot().appendChild(root);
     document.body.classList.add('locked');
+    if (opts.kind === 'quick') document.body.classList.add('quick-open');
 
     const entry = {
       root, kind: opts.kind || 'sheet', opts, closed: false, clearDraft: null,
@@ -780,6 +782,7 @@
     if (idx >= 0) layers.splice(idx, 1);
     entry.root.classList.remove('open');
     if (!layers.length) document.body.classList.remove('locked');
+    if (!layers.some((l) => l.kind === 'quick')) document.body.classList.remove('quick-open');
     setTimeout(() => {
       entry.root.remove();
       if (typeof entry.opts.onClose === 'function') entry.opts.onClose();

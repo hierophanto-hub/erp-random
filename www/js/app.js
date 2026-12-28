@@ -1,4 +1,4 @@
-/* ERP Cuba Pro — Shell, navegación, tema, periodo y ciclo de vida (Fase rediseño) */
+/* Menta ERP Cuba — Shell, navegación, tema, periodo y ciclo de vida */
 (function () {
   'use strict';
 
@@ -36,10 +36,11 @@
 
   const UI_KEY = 'erp_ui_v1';
   const mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  const reduceMotionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  const pageStartedAt = (window.performance && performance.now) ? performance.now() : Date.now();
 
   const App = window.App = {
     token: 0,
-    pendingLayerPops: 0,
     navigate, refresh, render, runAction,
   };
 
@@ -195,43 +196,86 @@
     }
   }
 
+  let hasPainted = false;
+  let activeTransition = null;
+
+  function animateScreenFallback(view) {
+    const screenEl = view && view.querySelector ? view.querySelector('.screen') : null;
+    if (!screenEl) return;
+    screenEl.classList.remove('screen-enter');
+    void screenEl.offsetWidth;
+    screenEl.classList.add('screen-enter');
+    const done = () => screenEl.classList.remove('screen-enter');
+    screenEl.addEventListener('animationend', done, { once: true });
+  }
+
   async function render() {
     const token = ++App.token;
-    UI.destroyCharts();
-    if (UI.resetLists) UI.resetLists();
     const tab = state.ui.tab;
     const sub = currentSub();
     const screen = Screens[sub] || Screens.dashboard;
     const titleEl = document.getElementById('page-title');
-    if (titleEl) titleEl.textContent = screen.title || 'ERP Cuba Pro';
+    if (titleEl) titleEl.textContent = screen.title || 'Menta ERP Cuba';
     const tabEl = document.getElementById('appbar-tab');
     if (tabEl) {
       const tabDef = TABS.find((t) => t.id === tab);
-      tabEl.textContent = tab === 'inicio' ? 'ERP Cuba Pro' : (tabDef ? tabDef.label : 'ERP Cuba Pro');
+      tabEl.textContent = tab === 'inicio' ? 'Menta ERP Cuba' : (tabDef ? tabDef.label : 'Menta ERP Cuba');
     }
     renderTabs();
     renderSubtabs();
     renderMeta(screen);
     renderFab(screen);
     const view = document.getElementById('view');
-    view.innerHTML = UI.skeleton();
-    UI.icons();
-    if (!screen || typeof screen.render !== 'function') {
-      view.innerHTML = `<div class="screen">${UI.alert('Módulo no disponible.', 'rose', 'alert-triangle')}</div>`;
-      return;
-    }
-    try {
-      await screen.render(view, token);
-      if (token === App.token) UI.icons();
-    } catch (err) {
-      if (token !== App.token) return;
-      console.error(err);
-      view.innerHTML = `<div class="screen">
-        ${UI.alert(`<b>No se pudo cargar el módulo.</b><br>${esc(err && err.message ? err.message : 'Error inesperado')}`, 'rose', 'alert-triangle')}
-        <button type="button" class="btn btn-soft" data-action="refresh">${ic('refresh-cw')} Reintentar</button>
-      </div>`;
+    const firstLoad = !hasPainted;
+    if (firstLoad) {
+      view.innerHTML = UI.skeleton();
       UI.icons();
     }
+
+    const run = async () => {
+      if (token !== App.token) return;
+      UI.destroyCharts();
+      if (UI.resetLists) UI.resetLists();
+      if (!screen || typeof screen.render !== 'function') {
+        view.innerHTML = `<div class="screen">${UI.alert('Módulo no disponible.', 'rose', 'alert-triangle')}</div>`;
+        UI.icons();
+        return;
+      }
+      try {
+        await screen.render(view, token);
+        if (token === App.token) UI.icons();
+      } catch (err) {
+        if (token !== App.token) return;
+        console.error(err);
+        view.innerHTML = `<div class="screen screen-enter">
+          ${UI.alert(`<b>No se pudo cargar el módulo.</b><br>${esc(err && err.message ? err.message : 'Error inesperado')}`, 'rose', 'alert-triangle')}
+          <button type="button" class="btn btn-soft" data-action="refresh">${ic('refresh-cw')} Reintentar</button>
+        </div>`;
+        UI.icons();
+      }
+    };
+
+    const reduced = !!(reduceMotionQuery && reduceMotionQuery.matches);
+    const canVT = !firstLoad && typeof document.startViewTransition === 'function' && !reduced && !document.hidden;
+    if (canVT && !activeTransition) {
+      let used = false;
+      try {
+        const vt = document.startViewTransition(() => run());
+        activeTransition = vt;
+        used = true;
+        await Promise.resolve(vt.updateCallbackDone).catch(() => {});
+        if (activeTransition === vt) activeTransition = null;
+      } catch (err) {
+        if (activeTransition) activeTransition = null;
+        await run();
+      }
+      if (!used && token === App.token && !reduced) animateScreenFallback(view);
+      hasPainted = true;
+      return;
+    }
+    await run();
+    hasPainted = true;
+    if (!firstLoad && !reduced) animateScreenFallback(view);
   }
 
   async function refresh(showToast) {
@@ -264,7 +308,7 @@
 
     if (!opts.fromHistory) {
       if (same) { render(); return; }
-      try { history.pushState({ tab, sub: nextSub }, ''); } catch (e) { /* sin history */ }
+      pushStateSafe({ tab, sub: nextSub });
       window.scrollTo(0, 0);
     }
     resetScrollChrome();
@@ -332,24 +376,68 @@
   }
   App.resetScrollChrome = resetScrollChrome;
 
+  /* Historial: una sola entrada "guardia" representa toda la pila de capas.
+     Cerrar una capa con interfaz consume esa entrada con history.back(); si en ese
+     instante se abre otra capa o se navega, la operación se encola y se aplica al
+     recibir popstate. Así no quedan contadores desincronizados ni navegación atascada. */
+  const HIST = { layerBackPending: false, deferred: [], timer: 0 };
+
+  function pushStateSafe(st) {
+    if (HIST.layerBackPending) { HIST.deferred.push(['push', st]); return; }
+    try { history.pushState(st, ''); } catch (_) { /* sin history */ }
+  }
+
+  function flushDeferredHistory() {
+    if (HIST.layerBackPending || !HIST.deferred.length) return;
+    const ops = HIST.deferred.splice(0);
+    ops.forEach(([op, st]) => {
+      try {
+        if (op === 'replace') history.replaceState(st, '');
+        else history.pushState(st, '');
+      } catch (_) { /* sin history */ }
+    });
+  }
+
+  function layerGuardState() {
+    return { tab: state.ui.tab, sub: currentSub(), layer: true };
+  }
+
   App.onLayerOpen = function () {
     setDockHidden(false);
-    try { history.pushState({ tab: state.ui.tab, sub: currentSub(), layer: true }, ''); } catch (e) { /* sin history */ }
+    if (UI.layerCount() === 1) pushStateSafe(layerGuardState());
   };
   App.onLayerClose = function () {
-    App.pendingLayerPops++;
-    try { history.back(); } catch (e) { App.pendingLayerPops = Math.max(0, App.pendingLayerPops - 1); }
+    if (UI.hasLayers()) return; // aún queda la entrada guardia que representa la pila
+    if (HIST.layerBackPending) return;
+    HIST.layerBackPending = true;
+    clearTimeout(HIST.timer);
+    HIST.timer = setTimeout(() => {
+      if (!HIST.layerBackPending) return;
+      HIST.layerBackPending = false;
+      flushDeferredHistory();
+    }, 450);
+    try { history.back(); } catch (e) {
+      HIST.layerBackPending = false;
+      clearTimeout(HIST.timer);
+      flushDeferredHistory();
+    }
   };
 
   function onPopState(ev) {
-    if (App.pendingLayerPops > 0) { App.pendingLayerPops--; return; }
+    if (HIST.layerBackPending) {
+      HIST.layerBackPending = false;
+      clearTimeout(HIST.timer);
+      flushDeferredHistory();
+      return;
+    }
     if (UI.hasLayers()) {
       const top = UI.topLayer();
       if (top && top.opts && top.opts.dismissible === false) {
-        try { history.pushState({ tab: state.ui.tab, sub: currentSub(), layer: true }, ''); } catch (_) {}
+        pushStateSafe(layerGuardState());
         return;
       }
       UI.closeFromHistory();
+      if (UI.hasLayers()) pushStateSafe(layerGuardState());
       return;
     }
     const st = ev.state;
@@ -543,13 +631,18 @@
   }
 
   /* ---------- Splash, primera apertura, base dañada y recordatorio de respaldo ---------- */
-  function scheduleSplash() {
+  function hideSplash() {
     const sp = document.getElementById('splash');
-    if (!sp) return;
-    setTimeout(() => {
-      sp.classList.add('hide');
-      setTimeout(() => { try { sp.remove(); } catch (_) {} }, 340);
-    }, 700);
+    if (!sp || sp.classList.contains('hide')) return;
+    sp.classList.add('hide');
+    setTimeout(() => { try { sp.remove(); } catch (_) {} }, 360);
+  }
+  function finishSplash() {
+    // Mantiene el splash el tiempo justo para que la animación de entrada se complete
+    // y el primer render ya esté listo: sin destellos ni saltos al entrar a la app.
+    const elapsed = ((window.performance && performance.now) ? performance.now() : Date.now()) - pageStartedAt;
+    const wait = Math.max(0, 1050 - elapsed);
+    setTimeout(hideSplash, wait);
   }
 
   function gateShell(iconName, title, bodyHtml, actionsHtml) {
@@ -622,7 +715,7 @@
   }
 
   function showFirstRunGate() {
-    const body = `<p>Es la primera vez que abres ERP Cuba Pro en este dispositivo.</p>
+    const body = `<p>Es la primera vez que abres Menta ERP Cuba en este dispositivo.</p>
       <p>Elige cómo quieres empezar. Podrás importar un respaldo o restablecer la demo más tarde desde <b>Fiscal → Config. Fiscal</b>.</p>
       <div class="gate-choices">
         <button type="button" class="choice gate-choice" data-gate="empty">
@@ -636,7 +729,7 @@
           <span class="d">Datos de ejemplo de un mercado para explorar todos los módulos.</span>
         </button>
       </div>`;
-    const root = gateShell('store', 'Bienvenido a ERP Cuba Pro', body, '');
+    const root = gateShell('store', 'Bienvenido a Menta ERP Cuba', body, '');
     root.addEventListener('click', async (ev) => {
       const btn = ev.target.closest ? ev.target.closest('[data-gate]') : null;
       if (!btn) return;
@@ -672,49 +765,52 @@
 
   /* ---------- Arranque ---------- */
   async function init() {
-    loadUI();
-    loadPeriod();
-    syncNativeInsets();
-    applyTheme();
-    history.replaceState({ tab: state.ui.tab, sub: currentSub() }, '');
-    bindGlobalEvents();
-    if (mq) {
-      const onChange = () => {
-        if (state.ui.theme === 'auto') { applyTheme(); keepScrollRender(); }
-      };
-      if (mq.addEventListener) mq.addEventListener('change', onChange);
-      else if (mq.addListener) mq.addListener(onChange);
-    }
-    try { state.config = await api('/api/config'); } catch (e) { console.warn('Config no disponible', e); }
-    await render();
+    try {
+      loadUI();
+      loadPeriod();
+      syncNativeInsets();
+      applyTheme();
+      history.replaceState({ tab: state.ui.tab, sub: currentSub() }, '');
+      bindGlobalEvents();
+      if (mq) {
+        const onChange = () => {
+          if (state.ui.theme === 'auto') { applyTheme(); keepScrollRender(); }
+        };
+        if (mq.addEventListener) mq.addEventListener('change', onChange);
+        else if (mq.addListener) mq.addListener(onChange);
+      }
+      try { state.config = await api('/api/config'); } catch (e) { console.warn('Config no disponible', e); }
+      await render();
 
-    const issue = window.ERP_STORAGE_ISSUE;
-    if (issue) {
-      showStorageGate(issue);
-    } else if (window.ERP_FIRST_RUN) {
-      showFirstRunGate();
-    } else {
-      try {
-        const rem = window.ERP_BACKUP && window.ERP_BACKUP.reminderInfo ? window.ERP_BACKUP.reminderInfo() : null;
-        if (rem) setTimeout(() => { if (!UI.hasLayers() && !document.getElementById('gate-root')) showBackupReminder(rem); }, 900);
-      } catch (_) {}
-    }
+      const issue = window.ERP_STORAGE_ISSUE;
+      if (issue) {
+        showStorageGate(issue);
+      } else if (window.ERP_FIRST_RUN) {
+        showFirstRunGate();
+      } else {
+        try {
+          const rem = window.ERP_BACKUP && window.ERP_BACKUP.reminderInfo ? window.ERP_BACKUP.reminderInfo() : null;
+          if (rem) setTimeout(() => { if (!UI.hasLayers() && !document.getElementById('gate-root')) showBackupReminder(rem); }, 1500);
+        } catch (_) {}
+      }
 
-    // Botón físico atrás (solo si el plugin nativo @capacitor/app está instalado)
-    const CapApp = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.App;
-    if (CapApp && CapApp.addListener) {
-      try {
-        CapApp.addListener('backButton', () => {
-          if (document.getElementById('gate-root')) return;
-          if (UI.hasLayers()) { history.back(); return; }
-          if (state.ui.tab !== 'inicio') { history.back(); return; }
-          if (CapApp.exitApp) CapApp.exitApp();
-        });
-      } catch (e) { /* plugin no disponible */ }
+      // Botón físico atrás (solo si el plugin nativo @capacitor/app está instalado)
+      const CapApp = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.App;
+      if (CapApp && CapApp.addListener) {
+        try {
+          CapApp.addListener('backButton', () => {
+            if (document.getElementById('gate-root')) return;
+            if (UI.hasLayers()) { history.back(); return; }
+            if (state.ui.tab !== 'inicio') { history.back(); return; }
+            if (CapApp.exitApp) CapApp.exitApp();
+          });
+        } catch (e) { /* plugin no disponible */ }
+      }
+    } finally {
+      finishSplash();
     }
   }
 
-  scheduleSplash();
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 })();
