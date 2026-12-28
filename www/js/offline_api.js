@@ -555,6 +555,69 @@
       return jsonResp(getConfig());
     }
 
+    // ADMINISTRACIÓN DE DATOS (zona de pruebas)
+    function dataStats() {
+      let kb = 0;
+      try { kb = Math.round(((localStorage.getItem(STORE_KEY) || "").length * 2) / 1024); } catch (_) { kb = 0; }
+      return {
+        ventas: (DB.ventas || []).length,
+        compras: (DB.compras || []).length,
+        gastos: (DB.gastos || []).length,
+        nominas: (DB.nominas || []).length,
+        movimientos_caja: (DB.movimientos_caja || []).length,
+        dj_escenarios: (DB.dj_escenarios || []).length,
+        productos: (DB.productos || []).filter((x) => (x.activo ?? 1) === 1).length,
+        clientes: (DB.clientes || []).filter((x) => (x.activo ?? 1) === 1).length,
+        trabajadores: (DB.trabajadores || []).filter((x) => (x.activo ?? 1) === 1).length,
+        storage_kb: kb,
+      };
+    }
+    if (p === "/api/admin/stats" && method === "GET") return jsonResp(dataStats());
+    if (p === "/api/admin/clear" && method === "POST") {
+      const mode = body && body.mode === "all" ? "all" : "operations";
+      const cleared = dataStats();
+      DB.ventas = [];
+      DB.compras = [];
+      DB.gastos = [];
+      DB.nominas = [];
+      DB.movimientos_caja = [];
+      DB.dj_escenarios = [];
+      for (const prod of DB.productos || []) {
+        prod.stock_actual = 0;
+        prod.costo_promedio = 0;
+        prod.rotacion_anual = 0;
+        prod.dias_inventario = 0;
+      }
+      if (mode === "all") {
+        DB.productos = [];
+        DB.clientes = [];
+        DB.trabajadores = [];
+        const emp = getEmp();
+        emp.saldo_inicial_caja = 0;
+        emp.saldo_inicial_banco = 0;
+      } else {
+        for (const cli of DB.clientes || []) {
+          cli.total_compras = 0;
+          cli.por_cobrar = 0;
+          cli.num_compras = 0;
+          cli.ultima_compra = null;
+          cli.segmento_rfm = "Nuevo";
+        }
+      }
+      recalcAllProducts();
+      recalcRfm();
+      saveDB();
+      return jsonResp({
+        ok: true,
+        mode,
+        cleared,
+        remaining: dataStats(),
+        message: mode === "all"
+          ? "Base vacía: se eliminaron todas las operaciones, productos, clientes y trabajadores."
+          : "Operaciones eliminadas. Catálogo y configuración conservados.",
+      });
+    }
+
     // PRODUCTS
     if (p === "/api/products" && method === "GET") {
       recalcAllProducts();

@@ -40,6 +40,9 @@ jobs:
           fi
           npx cap sync android
 
+      - name: Patch native Android shell (edge-to-edge + safe areas)
+        run: node scripts/patch-android.mjs
+
       - name: Build Debug APK
         working-directory: android
         run: |

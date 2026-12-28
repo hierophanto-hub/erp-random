@@ -74,6 +74,27 @@
     return subsValid(tab) || 'dashboard';
   }
 
+  /* ---------- Insets nativos (shell Android edge-to-edge) ---------- */
+  function applyNativeInsets(insets) {
+    if (!insets) return;
+    const root = document.documentElement;
+    const px = (v) => {
+      const n = Number(v);
+      return (isFinite(n) && n > 0 ? n : 0).toFixed(2) + 'px';
+    };
+    root.style.setProperty('--inset-top', px(insets.top));
+    root.style.setProperty('--inset-bottom', px(insets.bottom));
+    root.style.setProperty('--inset-left', px(insets.left));
+    root.style.setProperty('--inset-right', px(insets.right));
+    root.style.setProperty('--inset-ime', px(insets.ime));
+  }
+  window.__erpNativeInsets = applyNativeInsets;
+  function syncNativeInsets() {
+    const AB = window.ERPAndroid;
+    if (!AB || typeof AB.getInsets !== 'function') return;
+    try { applyNativeInsets(JSON.parse(AB.getInsets())); } catch (e) { /* bridge no disponible */ }
+  }
+
   /* ---------- Tema ---------- */
   function resolvedTheme() {
     if (state.ui.theme === 'auto') return mq && mq.matches ? 'dark' : 'light';
@@ -88,6 +109,10 @@
     document.documentElement.style.colorScheme = resolved;
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', resolved === 'dark' ? '#0B1210' : '#F4F7F6');
+    const AB = window.ERPAndroid;
+    if (AB && typeof AB.setTheme === 'function') {
+      try { AB.setTheme(resolved === 'dark' ? 'dark' : 'light'); } catch (e) { /* bridge no disponible */ }
+    }
     const btn = document.getElementById('theme-btn');
     if (btn) {
       btn.innerHTML = ic(state.ui.theme === 'auto' ? 'sun-moon' : resolved === 'dark' ? 'moon' : 'sun');
@@ -384,6 +409,15 @@
       if (e.key === 'Escape' && UI.hasLayers()) UI.closeLayer({ force: true });
     });
 
+    // Con edge-to-edge el campo enfocado fuera de una hoja debe quedar visible sobre el teclado
+    document.addEventListener('focusin', (e) => {
+      const t = e.target;
+      if (!t || !t.matches) return;
+      if (!t.matches('input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea')) return;
+      if (t.closest('.layer')) return;
+      setTimeout(() => { try { t.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) {} }, 320);
+    });
+
     window.addEventListener('popstate', onPopState);
   }
 
@@ -391,6 +425,7 @@
   async function init() {
     loadUI();
     loadPeriod();
+    syncNativeInsets();
     applyTheme();
     history.replaceState({ tab: state.ui.tab, sub: currentSub() }, '');
     bindGlobalEvents();

@@ -11,8 +11,22 @@
     return cfg[key] != null ? cfg[key] : fallback;
   }
 
+  function resetClientCaches() {
+    state.productsCache = [];
+    state.clientsCache = [];
+    state.costSheetSku = null;
+    state.saleSku = null;
+    state.analysisTab = 'producto';
+    if (window.AN) { AN.sku = null; AN.f = null; AN.data = null; AN.rangeKey = null; AN.tab = 'producto'; }
+    if (window.PAY) { PAY.workers = []; PAY.payments = []; }
+    if (window.DJ) { DJ.prefill = null; DJ.sim = null; DJ.scenarios = []; }
+  }
+
   async function render(el, token) {
-    const cfg = await api('/api/config');
+    const [cfg, stats] = await Promise.all([
+      api('/api/config'),
+      api('/api/admin/stats').catch(() => null),
+    ]);
     if (token !== App.token) return;
     state.config = cfg;
     const yr = Number(cfg.anio_fiscal) || curYear();
@@ -140,6 +154,33 @@
 
       <div class="card tight">
         <div class="row-flex">
+          <span class="row-ic amber">${ic('eraser')}</span>
+          <div class="grow">
+            <div class="card-title" style="font-size:15px">Datos y pruebas</div>
+            <div class="card-sub">Elimina las operaciones registradas para empezar a probar el ERP desde cero. Esta acción no se puede deshacer.</div>
+          </div>
+        </div>
+        ${stats ? `<div class="mini-grid" style="margin-top:14px">
+          <div class="mini"><div class="l">Ventas</div><div class="v num">${stats.ventas}</div></div>
+          <div class="mini"><div class="l">Compras</div><div class="v num">${stats.compras}</div></div>
+          <div class="mini"><div class="l">Gastos</div><div class="v num">${stats.gastos}</div></div>
+          <div class="mini"><div class="l">Nóminas</div><div class="v num">${stats.nominas}</div></div>
+          <div class="mini"><div class="l">Movimientos de caja</div><div class="v num">${stats.movimientos_caja}</div></div>
+          <div class="mini"><div class="l">Escenarios DJ</div><div class="v num">${stats.dj_escenarios}</div></div>
+          <div class="mini"><div class="l">Productos</div><div class="v num">${stats.productos}</div></div>
+          <div class="mini"><div class="l">Clientes</div><div class="v num">${stats.clientes}</div></div>
+          <div class="mini"><div class="l">Trabajadores</div><div class="v num">${stats.trabajadores}</div></div>
+          <div class="mini"><div class="l">Almacenamiento</div><div class="v num">${stats.storage_kb} KB</div></div>
+        </div>` : ''}
+        <div class="stack stack-sm" style="margin-top:14px">
+          <button type="button" class="btn btn-danger" data-action="cfg-clear-ops">${ic('eraser')} Vaciar operaciones (empezar de cero)</button>
+          <button type="button" class="btn btn-outline" data-action="cfg-clear-all" style="color:var(--rose-strong);border-color:var(--rose)">${ic('trash-2')} Borrar todo (base vacía)</button>
+        </div>
+        <div class="form-note" style="margin-top:10px"><b>Vaciar operaciones</b> borra ventas, compras, gastos, nóminas, movimientos de caja y escenarios DJ; conserva productos (con stock en 0), clientes, trabajadores y la configuración fiscal. <b>Borrar todo</b> elimina además productos, clientes y trabajadores, y deja los saldos iniciales en 0.</div>
+      </div>
+
+      <div class="card tight">
+        <div class="row-flex">
           <span class="row-ic violet">${ic('database-backup')}</span>
           <div class="grow">
             <div class="card-title" style="font-size:15px">Respaldo offline</div>
@@ -239,11 +280,32 @@
     if (window.ERP_BACKUP && window.ERP_BACKUP.resetDemo) window.ERP_BACKUP.resetDemo();
   }
 
+  async function clearData(mode) {
+    const isAll = mode === 'all';
+    const ok = await UI.confirm({
+      title: isAll ? '¿Borrar todo y empezar de cero?' : '¿Vaciar todas las operaciones?',
+      message: isAll
+        ? 'Se eliminarán TODAS las operaciones (ventas, compras, gastos, nóminas, movimientos de caja y escenarios DJ), además de productos, clientes y trabajadores. Se conserva la configuración fiscal y los saldos iniciales vuelven a 0. Esta acción no se puede deshacer.'
+        : 'Se eliminarán ventas, compras, gastos, nóminas, movimientos de caja y escenarios DJ. Se conservan productos (con stock en 0), clientes, trabajadores y la configuración fiscal. Esta acción no se puede deshacer.',
+      confirmText: isAll ? 'Sí, borrar todo' : 'Sí, vaciar',
+      cancelText: 'Cancelar',
+      tone: 'danger',
+      icon: isAll ? 'trash-2' : 'eraser',
+    });
+    if (!ok) return;
+    const res = await api('/api/admin/clear', { method: 'POST', body: JSON.stringify({ mode: isAll ? 'all' : 'operations' }) });
+    resetClientCaches();
+    go('inicio');
+    UI.toast(res.message || (isAll ? 'Base vaciada. Ya puedes empezar de cero.' : 'Operaciones eliminadas. Ya puedes empezar de cero.'), 'success');
+  }
+
   Object.assign(Actions, {
     'cfg-year': (t) => applyYear(Number(t.dataset.year)),
     'cfg-profile': (t) => applyProfile(t.dataset.profile),
     'cfg-export': () => exportBackup(),
     'cfg-reset': () => resetDemo(),
+    'cfg-clear-ops': () => clearData('operations'),
+    'cfg-clear-all': () => clearData('all'),
     'submit:config': (form) => saveConfig(form),
   });
 
