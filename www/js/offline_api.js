@@ -1,4 +1,4 @@
-/* ERP Cuba Pro — Motor Offline (100% local para Android Capacitor / WebView)
+/* ERP Cuba Menta — Motor Offline (100% local para Android Capacitor / WebView)
  * Reemplaza las llamadas /api/* de FastAPI operando sobre localStorage
  * con los mismos cálculos fiscales, de costos, nómina y DJ de database.py.
  */
@@ -57,50 +57,175 @@
     return JSON.parse(JSON.stringify(obj));
   }
 
-  window.ERP_DB_CORRUPTED = false;
-  window.ERP_NEEDS_ONBOARDING = false;
+  const DB_ARRAY_KEYS = [
+    "empresa_config", "impuestos_config", "impuestos_config_anual", "productos", "clientes",
+    "compras", "ventas", "gastos", "movimientos_caja", "trabajadores", "nominas",
+    "dj_escenarios", "ajustes_inventario",
+  ];
+
+  let STORAGE_ISSUE = null;
+  let FIRST_RUN = false;
+  let DB_PROTECTED = false;
+  let lastSavedJson = null;
+
+  function makeEmptyDB() {
+    const seed = window.ERP_SEED_DATA || {};
+    const baseEmp = (seed.empresa_config && seed.empresa_config[0]) || {
+      id: 1, tipo_entidad: "MIPYME", nombre: "Mi negocio", nit: "", moneda: "CUP",
+      margen_max_legal: 30, umbral_doc_gastos: 80, saldo_inicial_caja: 0, saldo_inicial_banco: 0,
+      base_cess: 0, anio_fiscal: 2026, tasa_cambio_usd: 0,
+      descap_aviso_pct: 1.0, descap_alerta_pct: 3.0, descap_ganancia_pct: 25.0,
+    };
+    const emp = clone(baseEmp);
+    Object.assign(emp, {
+      nombre: "Mi negocio", nit: "", saldo_inicial_caja: 0, saldo_inicial_banco: 0,
+      base_cess: 0, tasa_cambio_usd: 0,
+    });
+    return {
+      empresa_config: [emp],
+      impuestos_config: clone(seed.impuestos_config || []),
+      impuestos_config_anual: clone(seed.impuestos_config_anual || []),
+      productos: [],
+      clientes: [],
+      compras: [],
+      ventas: [],
+      gastos: [],
+      movimientos_caja: [],
+      trabajadores: [],
+      nominas: [],
+      dj_escenarios: [],
+      dj_opciones_reales: {},
+      ajustes_inventario: [],
+    };
+  }
+
+  function normalizeDB(parsed) {
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("La base de datos no es un objeto válido.");
+    }
+    if (!Array.isArray(parsed.empresa_config) || !parsed.empresa_config.length) {
+      throw new Error("Falta la configuración de la empresa (empresa_config).");
+    }
+    for (const k of ["productos", "ventas", "compras", "gastos"]) {
+      if (!Array.isArray(parsed[k])) throw new Error(`Falta la colección obligatoria: ${k}.`);
+    }
+    for (const k of DB_ARRAY_KEYS) {
+      if (!Array.isArray(parsed[k])) parsed[k] = [];
+    }
+    if (!parsed.dj_opciones_reales || typeof parsed.dj_opciones_reales !== "object" || Array.isArray(parsed.dj_opciones_reales)) {
+      parsed.dj_opciones_reales = {};
+    }
+    return parsed;
+  }
 
   function loadDB() {
-    const raw = localStorage.getItem(STORE_KEY);
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === "object") return parsed;
-        throw new Error("Estructura JSON inválida");
-      } catch (e) {
-        console.error("Base de datos local dañada:", e);
-        window.ERP_DB_CORRUPTED = true;
-        try { localStorage.setItem(STORE_KEY + "_corrupt_backup", raw); } catch (_) {}
-        // NO sobrescribimos el dato dañado en localStorage: devolvemos vista temporal en memoria
-        return clone(window.ERP_SEED_DATA || {});
-      }
+    let raw = null;
+    try {
+      raw = localStorage.getItem(STORE_KEY);
+    } catch (e) {
+      STORAGE_ISSUE = {
+        type: "read",
+        message: "No se pudo acceder al almacenamiento del dispositivo: " + (e && e.message ? e.message : "error desconocido"),
+        quarantineKey: null,
+        protectedOriginal: false,
+      };
+      return makeEmptyDB();
     }
-    window.ERP_NEEDS_ONBOARDING = !localStorage.getItem("erp_onboarding_done");
-    const fresh = clone(window.ERP_SEED_DATA || {});
-    try { localStorage.setItem(STORE_KEY, JSON.stringify(fresh)); } catch (_) {}
-    return fresh;
+    if (raw == null) {
+      FIRST_RUN = true;
+      return makeEmptyDB();
+    }
+    try {
+      const parsed = normalizeDB(JSON.parse(raw));
+      lastSavedJson = JSON.stringify(parsed);
+      return parsed;
+    } catch (e) {
+      // Base dañada: NUNCA sobrescribir con datos demo. Preservar el contenido crudo en cuarentena.
+      let quarantineKey = null;
+      let preserved = false;
+      try {
+        quarantineKey = STORE_KEY + "_corrupt_" + Date.now();
+        localStorage.setItem(quarantineKey, raw);
+        preserved = true;
+      } catch (_) { preserved = false; }
+      if (preserved) {
+        try { localStorage.removeItem(STORE_KEY); } catch (_) {}
+      }
+      DB_PROTECTED = !preserved;
+      STORAGE_ISSUE = {
+        type: "corrupt",
+        message: e && e.message ? e.message : "La base de datos está dañada.",
+        quarantineKey: preserved ? quarantineKey : null,
+        protectedOriginal: !preserved,
+        rawLength: raw.length,
+      };
+      return makeEmptyDB();
+    }
   }
 
   let DB = null;
 
   function saveDB(db) {
-    const next = db || DB;
-    let serialized;
+    if (DB_PROTECTED) {
+      if (lastSavedJson) { try { DB = JSON.parse(lastSavedJson); } catch (_) {} }
+      const err = new Error("La base de datos dañada está preservada sin modificar. Descarga la copia dañada y elige 'Usar base vacía' para continuar.");
+      err.code = "STORAGE_PROTECTED";
+      throw err;
+    }
+    const target = db || DB;
+    let json;
     try {
-      serialized = JSON.stringify(next);
+      json = JSON.stringify(target);
     } catch (e) {
-      throw new Error("No se pudieron serializar los datos locales.");
+      throw new Error("No se pudieron preparar los datos para guardar.");
     }
     try {
-      localStorage.setItem(STORE_KEY, serialized);
-      DB = next;
+      localStorage.setItem(STORE_KEY, json);
     } catch (e) {
-      console.error("Error guardando datos locales:", e);
-      throw new Error("Almacenamiento lleno o bloqueado. Exporta un respaldo (.json) y libera espacio antes de continuar.");
+      // Revertir cambios en memoria para que la app no muestre como guardado algo que falló.
+      if (lastSavedJson) {
+        try { DB = JSON.parse(lastSavedJson); } catch (_) {}
+      }
+      const err = new Error("No se pudo guardar: el almacenamiento del dispositivo está lleno o bloqueado. Los cambios NO se guardaron.");
+      err.code = "STORAGE_FULL";
+      throw err;
     }
+    DB = target;
+    lastSavedJson = json;
+    return DB;
   }
 
   DB = loadDB();
+  window.ERP_FIRST_RUN = FIRST_RUN;
+  window.ERP_STORAGE_ISSUE = STORAGE_ISSUE;
+
+  function normTxt(v) {
+    return String(v == null ? "" : v).normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+  }
+  function isPublicoGeneral(name) {
+    const n = normTxt(name);
+    return !n || n === "publico general";
+  }
+  function findActiveClient(name) {
+    const n = normTxt(name);
+    return (DB.clientes || []).find((c) => (c.activo ?? 1) === 1 && normTxt(c.nombre) === n) || null;
+  }
+  function findProduct(sku, opts) {
+    const list = (DB.productos || []).filter((p) => p.sku === sku);
+    if (!list.length) return null;
+    const active = list.find((p) => (p.activo ?? 1) === 1);
+    if (active) return active;
+    if (opts && opts.allowInactive) return list[list.length - 1];
+    return null;
+  }
+  function productNameMap() {
+    const map = {};
+    for (const p of DB.productos || []) {
+      if (!(p.sku in map)) map[p.sku] = p.nombre;
+      else if ((p.activo ?? 1) === 1) map[p.sku] = p.nombre;
+    }
+    return map;
+  }
 
   function nextId(arr) {
     let m = 0;
@@ -147,7 +272,7 @@
     const e = DB.empresa_config[0] || {
       id: 1,
       tipo_entidad: "MIPYME",
-      nombre: "ERP Cuba Pro",
+      nombre: "ERP Cuba Menta",
       nit: "",
       moneda: "CUP",
       margen_max_legal: 30,
@@ -521,6 +646,17 @@
   }
 
   async function handleApi(urlStr, opts) {
+    try {
+      return await handleApiInner(urlStr, opts);
+    } catch (e) {
+      if (e && (e.code === "STORAGE_FULL" || /preservada sin modificar|almacenamiento/i.test(String(e.message || "")))) {
+        return errResp(e.message || "No se pudo guardar en el almacenamiento del dispositivo.", 507);
+      }
+      throw e;
+    }
+  }
+
+  async function handleApiInner(urlStr, opts) {
     const u = new URL(urlStr, "http://offline.local");
     const p = u.pathname;
     const method = ((opts && opts.method) || "GET").toUpperCase();
@@ -591,6 +727,7 @@
         productos: (DB.productos || []).filter((x) => (x.activo ?? 1) === 1).length,
         clientes: (DB.clientes || []).filter((x) => (x.activo ?? 1) === 1).length,
         trabajadores: (DB.trabajadores || []).filter((x) => (x.activo ?? 1) === 1).length,
+        ajustes_inventario: (DB.ajustes_inventario || []).length,
         storage_kb: kb,
       };
     }
@@ -605,6 +742,7 @@
       DB.movimientos_caja = [];
       DB.dj_escenarios = [];
       DB.dj_opciones_reales = {};
+      DB.ajustes_inventario = [];
       for (const prod of DB.productos || []) {
         prod.stock_actual = 0;
         prod.costo_promedio = 0;
@@ -663,8 +801,6 @@
       const sku = String(body.sku || "").trim();
       if (!sku) return errResp("SKU obligatorio");
       if ((DB.productos || []).some((x) => x.sku === sku && (x.activo ?? 1) === 1)) return errResp("SKU ya existe", 409);
-      const oldInactive = (DB.productos || []).find((x) => x.sku === sku && (x.activo ?? 1) === 0);
-      if (oldInactive) { oldInactive.sku = `${sku}__old_${Date.now()}`; }
       const st = Number(body.stock_actual || 0);
       const ci = Number(body.costo_inicial || 0);
       if (st > 0 && ci <= 0) return errResp("Para stock inicial mayor que 0 debes indicar un costo inicial positivo.");
@@ -678,7 +814,7 @@
     }
     if (p.startsWith("/api/products/") && (method === "PUT" || method === "DELETE")) {
       const sku = decodeURIComponent(p.slice("/api/products/".length));
-      const prod = (DB.productos || []).find((x) => x.sku === sku && (x.activo ?? 1) === 1) || (DB.productos || []).find((x) => x.sku === sku);
+      const prod = findProduct(sku) || findProduct(sku, { allowInactive: true });
       if (!prod) return errResp("Producto no encontrado", 404);
       if (method === "DELETE") { prod.activo = 0; saveDB(); return jsonResp({ ok: true }); }
       Object.assign(prod, { nombre: body.nombre ?? prod.nombre, categoria: body.categoria ?? prod.categoria, unidad: body.unidad ?? prod.unidad, precio_sugerido: Number(body.precio_sugerido ?? prod.precio_sugerido), stock_min: Number(body.stock_min ?? prod.stock_min) });
@@ -686,10 +822,58 @@
       return jsonResp({ ok: true });
     }
 
+    // AJUSTES DE INVENTARIO (mermas, roturas, conteo físico) — rastro de auditoría
+    if (p === "/api/adjustments" && method === "GET") {
+      const s = q("start"), e = q("end"), sku = q("sku");
+      const pmap = productNameMap();
+      const rows = (DB.ajustes_inventario || [])
+        .filter((a) => inRange(a.fecha, s, e) && (!sku || a.sku === sku))
+        .map((a) => ({ ...a, producto_nombre: pmap[a.sku] || a.sku }))
+        .sort((a, b) => (a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : b.id - a.id));
+      return jsonResp(rows);
+    }
+    if (p === "/api/adjustments" && method === "POST") {
+      const fecha = normDate(body.fecha);
+      if (!fecha) return errResp("Fecha inválida (YYYY-MM-DD)");
+      const prod = findProduct(String(body.sku || ""));
+      if (!prod) return errResp("Producto no encontrado", 404);
+      const tipo = String(body.tipo || "").toUpperCase();
+      if (!["MERMA", "ROTURA", "CONTEO", "AJUSTE_POS", "AJUSTE_NEG"].includes(tipo)) return errResp("Tipo de ajuste inválido");
+      const motivo = String(body.motivo || "").trim();
+      if (!motivo) return errResp("El motivo del ajuste es obligatorio");
+      const anterior = Number(prod.stock_actual || 0);
+      const mov = Number(body.cantidad);
+      let nuevo = anterior;
+      if (tipo === "CONTEO") {
+        if (!isFinite(mov) || mov < 0) return errResp("El stock contado debe ser un número mayor o igual a 0");
+        nuevo = mov;
+      } else {
+        if (!isFinite(mov) || mov <= 0) return errResp("La cantidad debe ser mayor que 0");
+        if (tipo === "AJUSTE_POS") nuevo = anterior + mov;
+        else {
+          if (mov > anterior) return errResp(`Stock insuficiente (${anterior} disponibles)`);
+          nuevo = anterior - mov;
+        }
+      }
+      const delta = Number((nuevo - anterior).toFixed(4));
+      const id = nextId(DB.ajustes_inventario);
+      const lc = getLandedBreakdown(prod.sku);
+      const row = {
+        id, fecha, sku: prod.sku, tipo, motivo,
+        cantidad: Number(body.cantidad), delta,
+        stock_anterior: anterior, stock_nuevo: Number(nuevo.toFixed(4)),
+        costo_unitario: Number(lc.landed.toFixed(4)), creado: new Date().toISOString(),
+      };
+      DB.ajustes_inventario.push(row);
+      prod.stock_actual = Number(nuevo.toFixed(4));
+      recalcAllProducts(); saveDB();
+      return jsonResp({ ok: true, id, ajuste: row });
+    }
+
     // SALES
     if (p === "/api/sales" && method === "GET") {
       const s = q("start"), e = q("end"), est = q("estado");
-      const pmap = Object.fromEntries((DB.productos || []).map((x) => [x.sku, x.nombre]));
+      const pmap = productNameMap();
       const allRows = (DB.ventas || [])
         .filter((v) => inRange(v.fecha, s, e))
         .map((v) => ({ ...v, producto_nombre: pmap[v.sku] || v.sku, total: Number(v.cantidad) * Number(v.precio_unitario), utilidad: Number(v.cantidad) * (Number(v.precio_unitario) - Number(v.costo_historico || 0)) }))
@@ -711,24 +895,49 @@
     if (p === "/api/sales" && method === "POST") {
       const fecha = normDate(body.fecha);
       if (!fecha) return errResp("Fecha inválida (YYYY-MM-DD)");
-      const prod = (DB.productos || []).find((x) => x.sku === body.sku && (x.activo ?? 1) === 1);
-      if (!prod) return errResp("Producto activo no encontrado", 404);
-      const qty = Number(body.cantidad || 0);
-      if (qty <= 0 || qty > Number(prod.stock_actual || 0)) return errResp(`Stock insuficiente (${prod.stock_actual} disponibles)`);
-      const lc = getLandedBreakdown(body.sku);
+      const rawItems = Array.isArray(body.items) && body.items.length
+        ? body.items
+        : [{ sku: body.sku, cantidad: body.cantidad, precio_unitario: body.precio_unitario != null ? body.precio_unitario : body.precio }];
+      if (!rawItems.length) return errResp("La venta debe tener al menos un producto.");
+      const lines = [];
+      const qtyBySku = {};
+      for (const it of rawItems) {
+        const sku = String((it && it.sku) || "").trim();
+        const prod = findProduct(sku);
+        if (!prod) return errResp("Producto no encontrado: " + (sku || "(vacío)"), 404);
+        const qty = Number(it.cantidad != null ? it.cantidad : (it.qty != null ? it.qty : (it.cantidad || 0)));
+        const precio = Number(it.precio_unitario != null ? it.precio_unitario : it.precio);
+        if (!(qty > 0)) return errResp("La cantidad debe ser mayor que 0");
+        if (!(precio > 0)) return errResp("El precio unitario debe ser mayor que 0");
+        qtyBySku[sku] = (qtyBySku[sku] || 0) + qty;
+        lines.push({ sku, prod, qty, precio });
+      }
+      for (const [sku, totalQty] of Object.entries(qtyBySku)) {
+        const prod = findProduct(sku);
+        if (totalQty > Number(prod.stock_actual || 0)) return errResp(`Stock insuficiente para ${prod.nombre || sku} (${prod.stock_actual} disponibles)`);
+      }
       const met = body.metodo_pago || "Efectivo";
       const esCred = met.toLowerCase().includes("cred") || met.toLowerCase().includes("créd");
-      const cliName = (body.cliente || "Público General").trim();
-      if (esCred && (!cliName || cliName.toLowerCase() === "público general" || cliName.toLowerCase() === "publico general")) {
-        return errResp("Para ventas a crédito debes elegir un cliente específico (no Público General).", 400);
+      const estado = esCred ? "Pendiente" : (body.estado_pago === "Pendiente" ? "Pendiente" : "Pagado");
+      const cliente = String(body.cliente || "").trim();
+      if (estado === "Pendiente") {
+        if (isPublicoGeneral(cliente)) return errResp("Para una venta a crédito o pendiente selecciona un cliente registrado (no Público General).");
+        if (!findActiveClient(cliente)) return errResp("El cliente seleccionado no está registrado o está inactivo.");
       }
-      const estado = esCred ? "Pendiente" : (body.estado_pago || "Pagado");
+      const clienteFinal = cliente || "Público General";
       const mp = normMedio(body.medio_pago) || medioFromMetodo(met);
-      const id = nextId(DB.ventas);
-      DB.ventas.push({ id, fecha, sku: body.sku, cantidad: qty, precio_unitario: Number(body.precio_unitario), costo_historico: lc.landed, cliente: (body.cliente || "Público General").trim(), metodo_pago: met, estado_pago: estado, medio_pago: mp, fecha_pago: estado === "Pagado" ? fecha : null });
-      prod.stock_actual = Number(prod.stock_actual || 0) - qty;
+      const ids = [];
+      let totalVenta = 0;
+      for (const ln of lines) {
+        const lc = getLandedBreakdown(ln.sku);
+        const id = nextId(DB.ventas);
+        ids.push(id);
+        totalVenta += ln.qty * ln.precio;
+        DB.ventas.push({ id, fecha, sku: ln.sku, cantidad: ln.qty, precio_unitario: ln.precio, costo_historico: lc.landed, cliente: clienteFinal, metodo_pago: met, estado_pago: estado, medio_pago: mp, fecha_pago: estado === "Pagado" ? fecha : null });
+        ln.prod.stock_actual = Number(ln.prod.stock_actual || 0) - ln.qty;
+      }
       recalcAllProducts(); recalcRfm(); saveDB();
-      return jsonResp({ ok: true, id, estado_pago: estado });
+      return jsonResp({ ok: true, id: ids[0], ids, estado_pago: estado, total: Number(totalVenta.toFixed(2)) });
     }
     if (p.match(/^\/api\/sales\/\d+\/pay$/) && method === "PATCH") {
       const id = Number(p.split("/")[3]);
@@ -745,7 +954,7 @@
       const idx = (DB.ventas || []).findIndex((x) => Number(x.id) === id);
       if (idx < 0) return errResp("Venta no encontrada", 404);
       const v = DB.ventas[idx];
-      const prod = (DB.productos || []).find((x) => x.sku === v.sku);
+      const prod = findProduct(v.sku, { allowInactive: true });
       if (prod) prod.stock_actual = Number(prod.stock_actual || 0) + Number(v.cantidad || 0);
       DB.ventas.splice(idx, 1);
       recalcAllProducts(); recalcRfm(); saveDB();
@@ -755,7 +964,7 @@
     // PURCHASES
     if (p === "/api/purchases" && method === "GET") {
       const s = q("start"), e = q("end");
-      const pmap = Object.fromEntries((DB.productos || []).map((x) => [x.sku, x.nombre]));
+      const pmap = productNameMap();
       const rows = (DB.compras || [])
         .filter((c) => inRange(c.fecha, s, e))
         .map((c) => ({ ...c, producto_nombre: pmap[c.sku] || c.sku, costo_landed: Number(c.costo_unitario) + Number(c.flete_asignado || 0) }))
@@ -765,7 +974,7 @@
     if (p === "/api/purchases" && method === "POST") {
       const fecha = normDate(body.fecha);
       if (!fecha) return errResp("Fecha inválida");
-      const prod = (DB.productos || []).find((x) => x.sku === body.sku);
+      const prod = findProduct(String(body.sku || ""));
       if (!prod) return errResp("Producto no encontrado", 404);
       const qty = Number(body.cantidad || 0);
       const cu = Number(body.costo_unitario || 0);
@@ -773,7 +982,7 @@
       if (qty <= 0) return errResp("Cantidad debe ser mayor que 0");
       const id = nextId(DB.compras);
       const mp = normMedio(body.medio_pago) || "BANCO_FISCAL";
-      DB.compras.push({ id, fecha, factura: body.factura || "S/N", sku: body.sku, cantidad: qty, costo_unitario: cu, flete_asignado: Number((fl / qty).toFixed(4)), flete_criterio: body.flete_criterio || "VALOR", estado_pago: body.estado_pago || "Pagado", medio_pago: mp, fecha_pago: (body.estado_pago || "Pagado") === "Pagado" ? fecha : null, documentado: body.documentado !== false ? 1 : 0 });
+      DB.compras.push({ id, fecha, factura: body.factura || "S/N", sku: prod.sku, cantidad: qty, costo_unitario: cu, flete_asignado: Number((fl / qty).toFixed(4)), flete_criterio: "UNIDADES", estado_pago: body.estado_pago || "Pagado", medio_pago: mp, fecha_pago: (body.estado_pago || "Pagado") === "Pagado" ? fecha : null, documentado: body.documentado !== false ? 1 : 0 });
       prod.stock_actual = Number(prod.stock_actual || 0) + qty;
       recalcAllProducts(); saveDB();
       return jsonResp({ ok: true, id, flete_unitario: Number((fl / qty).toFixed(4)) });
@@ -793,7 +1002,7 @@
       const idx = (DB.compras || []).findIndex((x) => Number(x.id) === id);
       if (idx < 0) return errResp("Compra no encontrada", 404);
       const c = DB.compras[idx];
-      const prod = (DB.productos || []).find((x) => x.sku === c.sku);
+      const prod = findProduct(c.sku, { allowInactive: true });
       if (prod && Number(prod.stock_actual || 0) < Number(c.cantidad || 0)) {
         return errResp(`No se puede borrar esta compra: ya se vendieron unidades (stock actual: ${prod.stock_actual}, compra: ${c.cantidad}).`, 409);
       }
@@ -899,7 +1108,7 @@
         bySku[v.sku].ganancia += tot - cst;
       }
       const ranking = Object.entries(bySku).map(([sku, val]) => {
-        const pr = (DB.productos || []).find((x) => x.sku === sku);
+        const pr = findProduct(sku, { allowInactive: true });
         return { sku, nombre: pr ? pr.nombre : sku, ventas: val.ventas, ganancia: val.ganancia, margen_pct: val.ventas > 0 ? Number(((val.ganancia / val.ventas) * 100).toFixed(1)) : 0 };
       }).sort((a, b) => b.ganancia - a.ganancia);
       const valorInv = (DB.productos || []).filter((x) => (x.activo ?? 1) === 1).reduce((s, x) => s + Number(x.stock_actual || 0) * getLandedBreakdown(x.sku).landed, 0);
@@ -915,7 +1124,7 @@
     // COST SHEET & ANALYSIS
     if (p.startsWith("/api/cost-sheet/") && p !== "/api/cost-sheet/save" && method === "GET") {
       const sku = decodeURIComponent(p.slice("/api/cost-sheet/".length));
-      const prod = (DB.productos || []).find((x) => x.sku === sku);
+      const prod = findProduct(sku) || findProduct(sku, { allowInactive: true });
       if (!prod) return errResp("Producto no encontrado", 404);
       const lc = getLandedBreakdown(sku);
       const emp = getEmp();
@@ -924,7 +1133,7 @@
       return jsonResp({ producto: prod, avg_buy: lc.avg_buy, avg_freight: lc.avg_freight, overhead_unit: 0, tasa_ventas_pct: tasaVentasPct });
     }
     if (p === "/api/cost-sheet/save" && method === "POST") {
-      const prod = (DB.productos || []).find((x) => x.sku === body.sku);
+      const prod = findProduct(String(body.sku || "")) || findProduct(String(body.sku || ""), { allowInactive: true });
       if (prod && body.apply_price) prod.precio_sugerido = Number(body.precio_sugerido || prod.precio_sugerido);
       saveDB();
       return jsonResp({ ok: true });
@@ -1181,95 +1390,267 @@
     return _origFetch ? _origFetch(input, init) : Promise.reject(new Error("Offline fetch unavailable"));
   };
 
-  // Helpers de respaldo / restauración para Android
-  function recordBackupTime() {
-    try { localStorage.setItem("erp_last_backup_ts", String(Date.now())); } catch (_) {}
+  // Helpers de respaldo / restauración / primera apertura
+  const BACKUP_META_KEY = "erp_cuba_backup_meta_v1";
+
+  function readBackupMeta() {
+    try {
+      const raw = localStorage.getItem(BACKUP_META_KEY);
+      const m = raw ? JSON.parse(raw) : {};
+      return m && typeof m === "object" && !Array.isArray(m) ? m : {};
+    } catch (_) { return {}; }
+  }
+  function writeBackupMeta(m) {
+    try { localStorage.setItem(BACKUP_META_KEY, JSON.stringify(m || {})); } catch (_) { /* metadato no crítico */ }
+  }
+  function initBackupMeta() {
+    const m = readBackupMeta();
+    if (!m.installedAt) {
+      m.installedAt = new Date().toISOString();
+      writeBackupMeta(m);
+    }
+    return m;
+  }
+  initBackupMeta();
+
+  function clearDrafts() {
+    try {
+      const keys = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.indexOf("erp_cuba_draft_") === 0) keys.push(k);
+      }
+      keys.forEach((k) => localStorage.removeItem(k));
+    } catch (_) {}
+  }
+
+  async function deliverFile(data, filename, title, text) {
+    const Cap = window.Capacitor;
+    const native = !!(Cap && typeof Cap.isNativePlatform === "function" && Cap.isNativePlatform());
+    const P = Cap && Cap.Plugins;
+    if (native) {
+      if (!P || !P.Filesystem || !P.Share) {
+        throw new Error("El respaldo nativo no está disponible en esta instalación (faltan los plugins Filesystem/Share).");
+      }
+      let uri = null;
+      try {
+        const res = await P.Filesystem.writeFile({ path: filename, data, directory: "CACHE", encoding: "utf8" });
+        uri = res && res.uri;
+      } catch (e) {
+        throw new Error("No se pudo crear el archivo de respaldo: " + (e && e.message ? e.message : e));
+      }
+      if (!uri) throw new Error("El archivo de respaldo no devolvió una ruta válida.");
+      try {
+        await P.Share.share({ title, text, url: uri, dialogTitle: "Guardar o compartir respaldo" });
+        return { status: "shared" };
+      } catch (e) {
+        const msg = String((e && e.message) || e);
+        if (/cancel/i.test(msg)) return { status: "cancelled" };
+        throw new Error("No se pudo abrir el menú para guardar/compartir el respaldo: " + msg);
+      }
+    }
+    let downloaded = false;
+    try {
+      const blob = new Blob([data], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = filename;
+      a.rel = "noopener";
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+      downloaded = true;
+    } catch (e) { downloaded = false; }
+    if (downloaded) return { status: "downloaded" };
+    if (window.UI && UI.backupFallback) {
+      UI.backupFallback(data, filename);
+      return { status: "manual" };
+    }
+    throw new Error("No se pudo exportar el respaldo en este navegador.");
+  }
+
+  function summarizeBackup(db) {
+    const n = (k) => (Array.isArray(db[k]) ? db[k].length : 0);
+    const emp = (db.empresa_config && db.empresa_config[0]) || {};
+    return [
+      `Negocio: ${emp.nombre || "(sin nombre)"}`,
+      `Productos: ${n("productos")} · Clientes: ${n("clientes")} · Trabajadores: ${n("trabajadores")}`,
+      `Ventas: ${n("ventas")} · Compras: ${n("compras")} · Gastos: ${n("gastos")} · Nóminas: ${n("nominas")}`,
+      `Ajustes de inventario: ${n("ajustes_inventario")} · Escenarios DJ: ${n("dj_escenarios")}`,
+    ].join("\n");
+  }
+
+  function validateBackup(parsed) {
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("El archivo no contiene un respaldo válido.");
+    if (!Array.isArray(parsed.empresa_config) || !parsed.empresa_config.length) throw new Error("Al respaldo le falta la configuración del negocio (empresa_config).");
+    for (const k of ["productos", "ventas", "compras", "gastos"]) {
+      if (!Array.isArray(parsed[k])) throw new Error(`Al respaldo le falta la colección obligatoria: ${k}.`);
+    }
+    if (parsed.productos.some((p) => !p || typeof p !== "object" || !p.sku || !p.nombre)) throw new Error("El respaldo contiene productos con datos inválidos.");
+    if (parsed.ventas.some((v) => !v || typeof v !== "object" || typeof v.fecha !== "string")) throw new Error("El respaldo contiene ventas con datos inválidos.");
+    if (parsed.compras.some((c) => !c || typeof c !== "object" || typeof c.fecha !== "string")) throw new Error("El respaldo contiene compras con datos inválidos.");
+    if (parsed.gastos.some((g) => !g || typeof g !== "object" || typeof g.fecha !== "string")) throw new Error("El respaldo contiene gastos con datos inválidos.");
+    // Copia profunda para no mutar el objeto original durante la normalización
+    const copy = JSON.parse(JSON.stringify(parsed));
+    return normalizeDB(copy);
   }
 
   window.ERP_BACKUP = {
-    getLastBackupTs: function () {
-      const v = Number(localStorage.getItem("erp_last_backup_ts") || 0);
-      return isFinite(v) && v > 0 ? v : 0;
-    },
-    initEmpty: function () {
-      const empty = clone(window.ERP_SEED_DATA || {});
-      ["productos", "clientes", "compras", "ventas", "gastos", "movimientos_caja", "trabajadores", "nominas", "dj_escenarios"].forEach((k) => { empty[k] = []; });
-      if (Array.isArray(empty.empresa_config) && empty.empresa_config[0]) {
-        empty.empresa_config[0].nombre = "Mi Negocio";
-        empty.empresa_config[0].saldo_inicial_caja = 0;
-        empty.empresa_config[0].saldo_inicial_banco = 0;
-      }
-      localStorage.setItem("erp_onboarding_done", "1");
-      saveDB(empty);
-      location.reload();
-    },
-    initDemo: function () {
-      localStorage.setItem("erp_onboarding_done", "1");
-      saveDB(clone(window.ERP_SEED_DATA || {}));
-      location.reload();
-    },
     exportJson: async function () {
       const data = JSON.stringify(DB, null, 2);
       const filename = `erp_cuba_menta_respaldo_${todayIso()}.json`;
-      recordBackupTime();
-      const P = window.Capacitor && window.Capacitor.Plugins;
-      if (P && P.Filesystem && P.Share) {
-        let uri = null;
-        try {
-          const res = await P.Filesystem.writeFile({ path: filename, data, directory: "CACHE", encoding: "utf8" });
-          uri = res && res.uri;
-        } catch (e) { uri = null; }
-        if (uri) {
-          try {
-            await P.Share.share({ title: "Respaldo ERP Cuba Menta", text: "Respaldo de datos ERP Cuba Menta", url: uri, dialogTitle: "Guardar o compartir respaldo" });
-          } catch (e) { /* usuario canceló */ }
-          return;
-        }
+      const res = await deliverFile(data, filename, "Respaldo ERP Cuba Menta", "Respaldo de datos ERP Cuba Menta");
+      if (res.status !== "cancelled") {
+        const m = readBackupMeta();
+        m.lastExportAt = new Date().toISOString();
+        delete m.snoozeUntil;
+        writeBackupMeta(m);
       }
+      return res;
+    },
+    importJson: async function (file) {
+      const text = await new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result || ""));
+        r.onerror = () => reject(new Error("No se pudo leer el archivo seleccionado."));
+        r.readAsText(file);
+      });
+      if (!text.trim()) throw new Error("El archivo está vacío.");
+      let parsed;
+      try { parsed = JSON.parse(text); } catch (e) { throw new Error("El archivo no es un JSON válido."); }
+      const normalized = validateBackup(parsed);
+      const summaryNew = summarizeBackup(normalized);
+      const summaryCur = summarizeBackup(DB);
+      const message = `El archivo contiene:\n${summaryNew}\n\nDatos actuales que se reemplazarán:\n${summaryCur}\n\nSi la importación falla, tus datos actuales se conservan.`;
+      const ok = window.UI && UI.confirm
+        ? await UI.confirm({
+            title: "Importar respaldo",
+            message,
+            confirmText: "Reemplazar datos",
+            cancelText: "Cancelar",
+            tone: "amber",
+            icon: "upload",
+          })
+        : window.confirm(message);
+      if (!ok) return { status: "cancelled" };
+      const json = JSON.stringify(normalized);
       try {
-        const blob = new Blob([data], { type: "application/json" });
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(blob);
-        a.download = filename;
-        a.rel = "noopener";
-        document.body.appendChild(a);
-        a.click();
-        setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
-        return;
-      } catch (e) { /* sin descargas disponibles */ }
-      if (window.UI && UI.backupFallback) UI.backupFallback(data, filename);
+        localStorage.setItem(STORE_KEY, json);
+      } catch (e) {
+        throw new Error("No hay espacio suficiente para importar el respaldo. Tus datos actuales no se modificaron.");
+      }
+      lastSavedJson = json;
+      DB = normalized;
+      DB_PROTECTED = false;
+      STORAGE_ISSUE = null;
+      window.ERP_STORAGE_ISSUE = null;
+      clearDrafts();
+      if (window.UI && UI.toast) UI.toast("Respaldo importado correctamente.");
+      setTimeout(() => { try { location.reload(); } catch (_) {} }, 350);
+      return { status: "imported" };
     },
-    importJson: function (file) {
-      const r = new FileReader();
-      r.onload = async function () {
-        try {
-          const parsed = JSON.parse(r.result);
-          if (!parsed || typeof parsed !== "object" || !parsed.empresa_config || !Array.isArray(parsed.productos)) {
-            throw new Error("El archivo no tiene el formato válido de ERP Cuba Menta.");
-          }
-          const nVentas = Array.isArray(parsed.ventas) ? parsed.ventas.length : 0;
-          const nProd = parsed.productos.length;
-          const msg = `Se reemplazarán los datos actuales por el respaldo "${file.name}" (${nProd} productos, ${nVentas} ventas). ¿Continuar?`;
-          const ok = (window.UI && UI.confirm)
-            ? await UI.confirm({ title: "Importar respaldo", message: msg, confirmText: "Sí, reemplazar", cancelText: "Cancelar", tone: "amber", icon: "upload" })
-            : confirm(msg);
-          if (!ok) return;
-          saveDB(parsed);
-          recordBackupTime();
-          localStorage.setItem("erp_onboarding_done", "1");
-          if (window.UI && UI.toast) UI.toast("Respaldo restaurado correctamente.");
-          setTimeout(() => location.reload(), 300);
-        } catch (e) {
-          if (window.UI && UI.toast) UI.toast("Error al importar: " + e.message, "error");
-          else alert("Error al importar respaldo: " + e.message);
-        }
-      };
-      r.readAsText(file);
+    resetDemo: async function () {
+      const message = "¿Restablecer a la base demo saludable (Mercado Central Habana 2026)? Se reemplazarán todos los datos actuales del ERP.";
+      const ok = window.UI && UI.confirm
+        ? await UI.confirm({ title: "Restablecer datos demo", message, confirmText: "Restablecer demo", cancelText: "Cancelar", tone: "amber", icon: "rotate-ccw" })
+        : window.confirm(message);
+      if (!ok) return { status: "cancelled" };
+      const fresh = normalizeDB(clone(window.ERP_SEED_DATA || {}));
+      if (DB_PROTECTED) {
+        // El usuario eligió explícitamente reemplazar la base dañada protegida.
+        // Escribir primero la base nueva: si falla (sin espacio), el original permanece intacto.
+        const json = JSON.stringify(fresh);
+        try { localStorage.setItem(STORE_KEY, json); }
+        catch (e) { throw new Error("No hay espacio suficiente para restablecer la base demo. Tus datos actuales no se modificaron."); }
+        lastSavedJson = json;
+        DB = fresh;
+        DB_PROTECTED = false;
+      } else {
+        saveDB(fresh);
+      }
+      const prevIssue = STORAGE_ISSUE;
+      STORAGE_ISSUE = null;
+      window.ERP_STORAGE_ISSUE = null;
+      if (prevIssue && prevIssue.quarantineKey) {
+        try { localStorage.removeItem(prevIssue.quarantineKey); } catch (_) {}
+      }
+      clearDrafts();
+      try { location.reload(); } catch (_) {}
+      return { status: "ok" };
     },
-    resetDemo: function () {
-      if (!confirm("¿Restablecer a la base demo saludable (Mercado Central Habana 2026)?")) return;
-      saveDB(clone(window.ERP_SEED_DATA));
-      location.reload();
+    chooseInitial: function (mode) {
+      const fresh = mode === "demo" ? normalizeDB(clone(window.ERP_SEED_DATA || {})) : makeEmptyDB();
+      const json = JSON.stringify(fresh);
+      try { localStorage.setItem(STORE_KEY, json); }
+      catch (e) { throw new Error("No se pudo guardar la base inicial: almacenamiento lleno o bloqueado."); }
+      lastSavedJson = json;
+      DB = fresh;
+      DB_PROTECTED = false;
+      const prevIssue = STORAGE_ISSUE;
+      STORAGE_ISSUE = null;
+      window.ERP_STORAGE_ISSUE = null;
+      // La base nueva ya quedó guardada: recién ahora la copia dañada en cuarentena es prescindible.
+      if (prevIssue && prevIssue.quarantineKey) {
+        try { localStorage.removeItem(prevIssue.quarantineKey); } catch (_) {}
+      }
+      FIRST_RUN = false;
+      window.ERP_FIRST_RUN = false;
+      const m = readBackupMeta();
+      m.installedAt = new Date().toISOString();
+      writeBackupMeta(m);
+      clearDrafts();
+      return { status: "ok", mode };
+    },
+    corruptInfo: function () {
+      return STORAGE_ISSUE ? JSON.parse(JSON.stringify(STORAGE_ISSUE)) : null;
+    },
+    exportCorruptRaw: async function () {
+      if (!STORAGE_ISSUE) throw new Error("No hay una base dañada registrada.");
+      let raw = null;
+      try {
+        if (STORAGE_ISSUE.quarantineKey) raw = localStorage.getItem(STORAGE_ISSUE.quarantineKey);
+        if (raw == null) raw = localStorage.getItem(STORE_KEY);
+      } catch (_) {}
+      if (raw == null) throw new Error("La copia de la base dañada ya no está disponible.");
+      return deliverFile(raw, `erp_cuba_menta_base_danada_${todayIso()}.txt`, "Base dañada ERP Cuba Menta", "Copia cruda de la base dañada");
+    },
+    discardCorrupt: function () {
+      try { localStorage.removeItem(STORE_KEY); } catch (_) {}
+      if (STORAGE_ISSUE && STORAGE_ISSUE.quarantineKey) {
+        try { localStorage.removeItem(STORAGE_ISSUE.quarantineKey); } catch (_) {}
+      }
+      DB_PROTECTED = false;
+      STORAGE_ISSUE = null;
+      window.ERP_STORAGE_ISSUE = null;
+      return { status: "ok" };
+    },
+    reminderInfo: function () {
+      const m = initBackupMeta();
+      const hasData = ["ventas", "compras", "gastos", "nominas", "movimientos_caja"].some((k) => (DB[k] || []).length > 0)
+        || (DB.productos || []).length > 0 || (DB.clientes || []).length > 0;
+      if (!hasData) return null;
+      const now = Date.now();
+      if (m.snoozeUntil && new Date(m.snoozeUntil).getTime() > now) return null;
+      const lastAt = m.lastExportAt ? new Date(m.lastExportAt).getTime() : null;
+      const since = lastAt || new Date(m.installedAt || now).getTime();
+      const days = Math.floor((now - since) / 86400000);
+      if (days < 7) return null;
+      return { days, lastExportAt: m.lastExportAt || null, never: !lastAt };
+    },
+    snoozeReminder: function (days) {
+      const m = readBackupMeta();
+      const d = Number(days) > 0 ? Number(days) : 3;
+      m.snoozeUntil = new Date(Date.now() + d * 86400000).toISOString();
+      writeBackupMeta(m);
+      return { status: "ok" };
+    },
+    lastExportLabel: function () {
+      const m = readBackupMeta();
+      if (!m.lastExportAt) return "Nunca";
+      const d = new Date(m.lastExportAt);
+      if (isNaN(d.getTime())) return "Nunca";
+      const p = (n) => String(n).padStart(2, "0");
+      return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
     },
   };
 })();

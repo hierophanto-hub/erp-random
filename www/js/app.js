@@ -1,4 +1,4 @@
-/* ERP Cuba Pro — Shell, navegación, tema, periodo y ciclo de vida (Fase rediseño) */
+/* ERP Cuba Menta — Shell, navegación, tema, periodo y ciclo de vida */
 (function () {
   'use strict';
 
@@ -36,10 +36,11 @@
 
   const UI_KEY = 'erp_ui_v1';
   const mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  const reduceMotionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  const pageStartedAt = (window.performance && performance.now) ? performance.now() : Date.now();
 
   const App = window.App = {
     token: 0,
-    pendingLayerPops: 0,
     navigate, refresh, render, runAction,
   };
 
@@ -64,8 +65,13 @@
     state.ui.theme = ['light', 'dark', 'auto'].indexOf(saved.theme) >= 0 ? saved.theme : 'light';
   }
 
+  let uiSaveWarned = false;
   function saveUI() {
-    store.set(UI_KEY, { tab: state.ui.tab, subs: state.ui.subs, theme: state.ui.theme });
+    try {
+      store.set(UI_KEY, { tab: state.ui.tab, subs: state.ui.subs, theme: state.ui.theme });
+    } catch (e) {
+      if (!uiSaveWarned && window.UI && UI.toast) { uiSaveWarned = true; UI.toast(e.message || 'No se pudo guardar la preferencia de interfaz.', 'warning'); }
+    }
   }
 
   function currentSub() {
@@ -200,7 +206,7 @@
       fab.classList.remove('hidden', 'fab-circle');
       fab.dataset.fab = screen.fab.action;
       label.textContent = screen.fab.label;
-      fab.setAttribute('aria-label', screen.fab.label);
+      fab.setAttribute('aria-label', screen.fab.label || 'Nuevo');
       const icEl = fab.querySelector('.fab-ic');
       if (icEl) icEl.innerHTML = ic(screen.fab.icon || 'plus');
     } else {
@@ -208,16 +214,14 @@
       fab.classList.remove('fab-circle');
       fab.dataset.fab = '';
     }
-    if (deferReveal) {
-      fab.classList.add('switching');
-    } else {
-      fab.classList.remove('switching');
-    }
+    if (deferReveal) fab.classList.add('switching');
+    else fab.classList.remove('switching');
   }
 
   async function render() {
     const token = ++App.token;
     UI.destroyCharts();
+    if (UI.resetLists) UI.resetLists();
     const tab = state.ui.tab;
     const sub = currentSub();
     const screen = Screens[sub] || Screens.dashboard;
@@ -237,6 +241,8 @@
     UI.icons();
     if (!screen || typeof screen.render !== 'function') {
       view.innerHTML = `<div class="screen">${UI.alert('Módulo no disponible.', 'rose', 'alert-triangle')}</div>`;
+      const fabEl = document.getElementById('fab');
+      if (fabEl) requestAnimationFrame(() => fabEl.classList.remove('switching'));
       return;
     }
     try {
@@ -254,6 +260,8 @@
         <button type="button" class="btn btn-soft" data-action="refresh">${ic('refresh-cw')} Reintentar</button>
       </div>`;
       UI.icons();
+      const fabEl = document.getElementById('fab');
+      if (fabEl) requestAnimationFrame(() => fabEl.classList.remove('switching'));
     }
   }
 
@@ -287,7 +295,7 @@
 
     if (!opts.fromHistory) {
       if (same) { render(); return; }
-      try { history.pushState({ tab, sub: nextSub }, ''); } catch (e) { /* sin history */ }
+      pushStateSafe({ tab, sub: nextSub });
       window.scrollTo(0, 0);
     }
     closeFabMenu();
@@ -356,18 +364,70 @@
   }
   App.resetScrollChrome = resetScrollChrome;
 
+  /* Historial: una sola entrada "guardia" representa toda la pila de capas.
+     Cerrar una capa con interfaz consume esa entrada con history.back(); si en ese
+     instante se abre otra capa o se navega, la operación se encola y se aplica al
+     recibir popstate. Así no quedan contadores desincronizados ni navegación atascada. */
+  const HIST = { layerBackPending: false, deferred: [], timer: 0 };
+
+  function pushStateSafe(st) {
+    if (HIST.layerBackPending) { HIST.deferred.push(['push', st]); return; }
+    try { history.pushState(st, ''); } catch (_) { /* sin history */ }
+  }
+
+  function flushDeferredHistory() {
+    if (HIST.layerBackPending || !HIST.deferred.length) return;
+    const ops = HIST.deferred.splice(0);
+    ops.forEach(([op, st]) => {
+      try {
+        if (op === 'replace') history.replaceState(st, '');
+        else history.pushState(st, '');
+      } catch (_) { /* sin history */ }
+    });
+  }
+
+  function layerGuardState() {
+    return { tab: state.ui.tab, sub: currentSub(), layer: true };
+  }
+
   App.onLayerOpen = function () {
     setDockHidden(false);
-    try { history.pushState({ tab: state.ui.tab, sub: currentSub(), layer: true }, ''); } catch (e) { /* sin history */ }
+    if (UI.layerCount() === 1) pushStateSafe(layerGuardState());
   };
   App.onLayerClose = function () {
-    App.pendingLayerPops++;
-    try { history.back(); } catch (e) { App.pendingLayerPops = Math.max(0, App.pendingLayerPops - 1); }
+    if (UI.hasLayers()) return; // aún queda la entrada guardia que representa la pila
+    if (HIST.layerBackPending) return;
+    HIST.layerBackPending = true;
+    clearTimeout(HIST.timer);
+    HIST.timer = setTimeout(() => {
+      if (!HIST.layerBackPending) return;
+      HIST.layerBackPending = false;
+      flushDeferredHistory();
+    }, 450);
+    try { history.back(); } catch (e) {
+      HIST.layerBackPending = false;
+      clearTimeout(HIST.timer);
+      flushDeferredHistory();
+    }
   };
 
   function onPopState(ev) {
-    if (App.pendingLayerPops > 0) { App.pendingLayerPops--; return; }
-    if (UI.hasLayers()) { UI.closeFromHistory(); return; }
+    if (HIST.layerBackPending) {
+      HIST.layerBackPending = false;
+      clearTimeout(HIST.timer);
+      flushDeferredHistory();
+      return;
+    }
+    if (UI.hasLayers()) {
+      const top = UI.topLayer();
+      if (top && top.opts && top.opts.dismissible === false) {
+        pushStateSafe(layerGuardState());
+        return;
+      }
+      UI.closeFromHistory();
+      if (UI.hasLayers()) pushStateSafe(layerGuardState());
+      return;
+    }
     const st = ev.state;
     if (st && st.tab) { navigate(st.tab, st.sub, { fromHistory: true }); return; }
     if (state.ui.tab !== 'inicio') navigate('inicio', null, { fromHistory: true });
@@ -427,11 +487,23 @@
   /* ---------- Acciones ---------- */
   function runAction(name) {
     if (!name) return;
-    const fn = Actions[name];
+    const fn = Actions[name] || (typeof HANDLERS !== 'undefined' ? HANDLERS[name] : null);
     if (!fn) { UI.toast('Acción no disponible', 'warning'); return; }
     Promise.resolve().then(() => fn()).catch((err) => UI.toast((err && err.message) || String(err), 'error'));
   }
   App.runAction = runAction;
+
+  async function backupNow() {
+    if (!window.ERP_BACKUP || !window.ERP_BACKUP.exportJson) { UI.toast('Respaldo no disponible.', 'error'); return; }
+    try {
+      const res = await window.ERP_BACKUP.exportJson();
+      if (res && res.status === 'shared') { UI.toast('Respaldo listo para guardar o compartir.'); UI.closeLayer(); }
+      else if (res && res.status === 'downloaded') { UI.toast('Respaldo exportado.'); UI.closeLayer(); }
+      else if (res && res.status === 'cancelled') { UI.toast('Exportación cancelada.', 'info'); }
+    } catch (e) {
+      UI.toast((e && e.message) || 'No se pudo exportar el respaldo.', 'error');
+    }
+  }
 
   const HANDLERS = {
     theme: toggleTheme,
@@ -450,12 +522,35 @@
     'fab-close': () => closeFabMenu(),
     'fab-pick': (t) => { closeFabMenu(); runAction(t.dataset.quick || ''); },
     quick: (t) => runAction(t.dataset.quick || ''),
+    'list-more': (t) => UI.loadMore(t.dataset.list),
+    'quick-menu': async () => {
+      const picked = await UI.actionMenu({
+        title: 'Nuevo registro',
+        items: [
+          { label: 'Compra', value: 'new-purchase', icon: 'truck', tone: 'blue' },
+          { label: 'Gasto', value: 'new-expense', icon: 'receipt', tone: 'amber' },
+          { label: 'Venta', value: 'new-sale', icon: 'shopping-bag', tone: '' },
+        ],
+      });
+      if (picked) runAction(picked);
+    },
+    'backup-now': () => backupNow(),
+    'backup-snooze': (t) => {
+      if (window.ERP_BACKUP && window.ERP_BACKUP.snoozeReminder) window.ERP_BACKUP.snoozeReminder(Number(t.dataset.days) || 3);
+      UI.closeLayer();
+      UI.toast('Recordatorio de respaldo pospuesto.', 'info');
+    },
   };
 
   /* ---------- Búsqueda local en listados ---------- */
   function applySearch(input) {
     const q = String(input.value || '').trim().toLowerCase();
-    const scope = input.closest('.screen') || document.getElementById('view');
+    const scope = input.closest('.screen') || input.closest('.layer') || document.getElementById('view');
+    const paged = Array.from(scope.querySelectorAll('[data-paged-list]'));
+    if (paged.length) {
+      paged.forEach((listEl) => UI.filterList(listEl.dataset.pagedList, q));
+      return;
+    }
     const items = Array.from(scope.querySelectorAll('[data-search-item]'));
     let shown = 0;
     items.forEach((el) => {
@@ -501,14 +596,19 @@
       if (!fn) return;
       try {
         const r = fn(form);
-        if (r && typeof r.catch === 'function') r.catch((err) => UI.toast((err && err.message) || String(err), 'error'));
+        if (r && typeof r.then === 'function') {
+          r.then(() => { if (UI.clearDraft) UI.clearDraft(form); })
+            .catch((err) => UI.toast((err && err.message) || String(err), 'error'));
+        } else if (UI.clearDraft) {
+          UI.clearDraft(form);
+        }
       } catch (err) {
         UI.toast((err && err.message) || String(err), 'error');
       }
     });
 
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && UI.hasLayers()) UI.closeLayer({ force: true });
+      if (e.key === 'Escape' && UI.hasLayers()) UI.closeLayer();
     });
 
     // Con edge-to-edge el campo enfocado fuera de una hoja debe quedar visible sobre el teclado
@@ -524,64 +624,185 @@
     window.addEventListener('scroll', handleScroll, { passive: true });
   }
 
+  /* ---------- Splash, primera apertura, base dañada y recordatorio de respaldo ---------- */
+  function hideSplash() {
+    const sp = document.getElementById('splash');
+    if (!sp || sp.classList.contains('hide')) return;
+    sp.classList.add('hide');
+    setTimeout(() => { try { sp.remove(); } catch (_) {} }, 360);
+  }
+  function finishSplash() {
+    // Mantiene el splash el tiempo justo para que la animación de entrada se complete
+    // y el primer render ya esté listo: sin destellos ni saltos al entrar a la app.
+    const elapsed = ((window.performance && performance.now) ? performance.now() : Date.now()) - pageStartedAt;
+    const wait = Math.max(0, 1050 - elapsed);
+    setTimeout(hideSplash, wait);
+  }
+
+  function gateShell(iconName, title, bodyHtml, actionsHtml) {
+    const old = document.getElementById('gate-root');
+    if (old) old.remove();
+    const root = document.createElement('div');
+    root.id = 'gate-root';
+    root.className = 'gate-root';
+    root.innerHTML = `<div class="gate-card" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+      <div class="gate-logo">${ic(iconName || 'shield-alert')}</div>
+      <h2>${esc(title)}</h2>
+      <div class="gate-body">${bodyHtml}</div>
+      <div class="gate-actions">${actionsHtml}</div>
+    </div>`;
+    document.body.appendChild(root);
+    if (window.lucide && lucide.createIcons) { try { lucide.createIcons(); } catch (_) {} }
+    return root;
+  }
+  function removeGate() {
+    const old = document.getElementById('gate-root');
+    if (old) old.remove();
+  }
+
+  function showStorageGate(info) {
+    if (!info) return;
+    const isCorrupt = info.type === 'corrupt';
+    const body = isCorrupt
+      ? `<p>La base de datos local está dañada y <b>no se ha sobrescrito</b> con datos demo.</p>
+         <p>${info.quarantineKey ? 'Se guardó una copia literal de los datos dañados en cuarentena dentro del dispositivo.' : 'No se pudo crear la copia en cuarentena por falta de espacio; el contenido original permanece intacto.'}</p>
+         <p class="gate-detail">${esc(info.message || '')}</p>`
+      : `<p>No se pudo acceder al almacenamiento del dispositivo.</p><p class="gate-detail">${esc(info.message || '')}</p>`;
+    const actions = isCorrupt
+      ? `<button type="button" class="btn btn-neutral" data-gate="export-corrupt">${ic('download')} Exportar copia dañada</button>
+         <button type="button" class="btn btn-primary" data-gate="empty">${ic('database')} Empezar con base vacía</button>
+         <button type="button" class="btn btn-outline" data-gate="demo">${ic('rotate-ccw')} Restablecer demo</button>`
+      : `<button type="button" class="btn btn-primary" data-gate="retry">${ic('refresh-cw')} Reintentar</button>`;
+    const root = gateShell('shield-alert', isCorrupt ? 'Base de datos dañada' : 'Almacenamiento no disponible', body, actions);
+    root.addEventListener('click', async (ev) => {
+      const btn = ev.target.closest ? ev.target.closest('[data-gate]') : null;
+      if (!btn) return;
+      const act = btn.dataset.gate;
+      if (act === 'retry') { location.reload(); return; }
+      try {
+        if (act === 'export-corrupt') {
+          const res = await window.ERP_BACKUP.exportCorruptRaw();
+          if (res && res.status === 'cancelled') UI.toast('Exportación cancelada.', 'info');
+          else if (res && (res.status === 'shared' || res.status === 'downloaded')) UI.toast('Copia dañada exportada.');
+          return;
+        }
+        if (act === 'empty') {
+          const ok = await UI.confirm({
+            title: 'Empezar con base vacía',
+            message: 'Se descartará la base dañada (conserva la copia exportada si la hiciste) y se creará una base vacía. ¿Continuar?',
+            confirmText: 'Crear base vacía', cancelText: 'Cancelar', tone: 'amber', icon: 'database',
+          });
+          if (!ok) return;
+          window.ERP_BACKUP.chooseInitial('empty');
+          removeGate();
+          UI.toast('Base vacía creada. Ya puedes empezar a registrar.', 'success');
+          await refreshAfterGate();
+          return;
+        }
+        if (act === 'demo') {
+          await window.ERP_BACKUP.resetDemo();
+        }
+      } catch (e) {
+        UI.toast((e && e.message) || 'No se pudo completar la acción.', 'error');
+      }
+    });
+  }
+
+  function showFirstRunGate() {
+    const body = `<p>Es la primera vez que abres ERP Cuba Menta en este dispositivo.</p>
+      <p>Elige cómo quieres empezar. Podrás importar un respaldo o restablecer la demo más tarde desde <b>Fiscal → Config. Fiscal</b>.</p>
+      <div class="gate-choices">
+        <button type="button" class="choice gate-choice" data-gate="empty">
+          <span class="row-ic">${ic('file-plus')}</span>
+          <span class="t">Base vacía</span>
+          <span class="d">Mi negocio desde cero, sin datos de ejemplo. Recomendado para uso real.</span>
+        </button>
+        <button type="button" class="choice gate-choice" data-gate="demo">
+          <span class="row-ic amber">${ic('sparkles')}</span>
+          <span class="t">Base demo</span>
+          <span class="d">Datos de ejemplo de un mercado para explorar todos los módulos.</span>
+        </button>
+      </div>`;
+    const root = gateShell('store', 'Bienvenido a ERP Cuba Menta', body, '');
+    root.addEventListener('click', async (ev) => {
+      const btn = ev.target.closest ? ev.target.closest('[data-gate]') : null;
+      if (!btn) return;
+      const mode = btn.dataset.gate === 'demo' ? 'demo' : 'empty';
+      try {
+        window.ERP_BACKUP.chooseInitial(mode);
+        removeGate();
+        await refreshAfterGate();
+        UI.toast(mode === 'demo' ? 'Base demo cargada.' : 'Base vacía lista para empezar.', 'success');
+      } catch (e) {
+        UI.toast((e && e.message) || 'No se pudo crear la base inicial.', 'error');
+      }
+    });
+  }
+
+  async function refreshAfterGate() {
+    try { state.config = await api('/api/config'); } catch (_) {}
+    resetScrollChrome();
+    await render();
+  }
+
+  function showBackupReminder(info) {
+    if (!info) return;
+    const when = info.never ? 'Nunca has exportado un respaldo.' : `Tu último respaldo fue hace ${info.days} día${info.days === 1 ? '' : 's'}.`;
+    const body = `<div class="sheet-stack-body">
+      <div class="alert amber">${ic('database-backup')}<div class="alert-body"><b>Respaldo pendiente:</b> ${esc(when)}</div></div>
+      <div class="form-note">Si pierdes o cambias el teléfono, sin un respaldo se pierden todos los datos del negocio. Exporta una copia .json y guárdala fuera del dispositivo.</div>
+    </div>`;
+    const footer = `<button type="button" class="btn btn-neutral" data-action="backup-snooze" data-days="3">Recordar en 3 días</button>
+      <button type="button" class="btn btn-primary" data-action="backup-now">${ic('download')} Exportar ahora</button>`;
+    UI.sheet({ title: 'Recordatorio de respaldo', sub: 'Protege los datos de tu negocio', body, footer });
+  }
+
   /* ---------- Arranque ---------- */
   async function init() {
-    loadUI();
-    loadPeriod();
-    syncNativeInsets();
-    applyTheme();
-    history.replaceState({ tab: state.ui.tab, sub: currentSub() }, '');
-    bindGlobalEvents();
-    if (mq) {
-      const onChange = () => {
-        if (state.ui.theme === 'auto') { applyTheme(); keepScrollRender(); }
-      };
-      if (mq.addEventListener) mq.addEventListener('change', onChange);
-      else if (mq.addListener) mq.addListener(onChange);
-    }
-    try { state.config = await api('/api/config'); } catch (e) { console.warn('Config no disponible', e); }
-    await render();
+    try {
+      loadUI();
+      loadPeriod();
+      syncNativeInsets();
+      applyTheme();
+      history.replaceState({ tab: state.ui.tab, sub: currentSub() }, '');
+      bindGlobalEvents();
+      if (mq) {
+        const onChange = () => {
+          if (state.ui.theme === 'auto') { applyTheme(); keepScrollRender(); }
+        };
+        if (mq.addEventListener) mq.addEventListener('change', onChange);
+        else if (mq.addListener) mq.addListener(onChange);
+      }
+      try { state.config = await api('/api/config'); } catch (e) { console.warn('Config no disponible', e); }
+      await render();
 
-    // Desvanecimiento suave y breve del splash (0.65s + fade 0.32s)
-    const splash = document.getElementById('splash');
-    if (splash) {
-      setTimeout(() => {
-        splash.classList.add('hide');
-        setTimeout(() => { if (splash.parentNode) splash.parentNode.removeChild(splash); }, 360);
-      }, 650);
-    }
+      const issue = window.ERP_STORAGE_ISSUE;
+      if (issue) {
+        showStorageGate(issue);
+      } else if (window.ERP_FIRST_RUN) {
+        showFirstRunGate();
+      } else {
+        try {
+          const rem = window.ERP_BACKUP && window.ERP_BACKUP.reminderInfo ? window.ERP_BACKUP.reminderInfo() : null;
+          if (rem) setTimeout(() => { if (!UI.hasLayers() && !document.getElementById('gate-root')) showBackupReminder(rem); }, 1500);
+        } catch (_) {}
+      }
 
-    // Alerta si la base local estaba dañada (no se sobrescribió)
-    if (window.ERP_DB_CORRUPTED) {
-      setTimeout(() => {
-        UI.toast('Se detectaron datos dañados en localStorage. Se conservó copia de seguridad; revisa Config. Fiscal.', 'error');
-      }, 1050);
-    } else if (window.ERP_NEEDS_ONBOARDING && window.ERP_BACKUP) {
-      setTimeout(async () => {
-        const useDemo = await UI.confirm({
-          title: 'Bienvenido a ERP Cuba Menta',
-          message: '¿Cómo prefieres empezar? Puedes explorar la app con datos demo saludables (2026) o empezar completamente vacío para registrar tu negocio.',
-          confirmText: 'Ver datos demo',
-          cancelText: 'Empezar vacío',
-          tone: 'primary',
-          icon: 'sparkles',
-        });
-        if (useDemo) window.ERP_BACKUP.initDemo();
-        else window.ERP_BACKUP.initEmpty();
-      }, 1050);
-    }
-
-    // Botón físico atrás (solo si el plugin nativo @capacitor/app está instalado)
-    const CapApp = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.App;
-    if (CapApp && CapApp.addListener) {
-      try {
-        CapApp.addListener('backButton', () => {
-          if (document.body.classList.contains('fab-open')) { closeFabMenu(); return; }
-          if (UI.hasLayers()) { history.back(); return; }
-          if (state.ui.tab !== 'inicio') { history.back(); return; }
-          if (CapApp.exitApp) CapApp.exitApp();
-        });
-      } catch (e) { /* plugin no disponible */ }
+      // Botón físico atrás (solo si el plugin nativo @capacitor/app está instalado)
+      const CapApp = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.App;
+      if (CapApp && CapApp.addListener) {
+        try {
+          CapApp.addListener('backButton', () => {
+            if (document.getElementById('gate-root')) return;
+            if (document.body.classList.contains('fab-open')) { closeFabMenu(); return; }
+            if (UI.hasLayers()) { history.back(); return; }
+            if (state.ui.tab !== 'inicio') { history.back(); return; }
+            if (CapApp.exitApp) CapApp.exitApp();
+          });
+        } catch (e) { /* plugin no disponible */ }
+      }
+    } finally {
+      finishSplash();
     }
   }
 

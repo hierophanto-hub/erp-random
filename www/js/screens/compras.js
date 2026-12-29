@@ -1,4 +1,4 @@
-/* ERP Cuba Pro — Pantalla Compras y Fletes */
+/* ERP Cuba Menta — Pantalla Compras y Fletes */
 (function () {
   'use strict';
 
@@ -6,12 +6,16 @@
     return Number(r.cantidad || 0) * Number(r.costo_landed != null ? r.costo_landed : Number(r.costo_unitario || 0) + Number(r.flete_asignado || 0));
   }
 
+  function purchaseSearch(r) {
+    return [r.fecha, r.factura, r.producto_nombre, r.sku, r.medio_pago, r.estado_pago].join(' ').toLowerCase();
+  }
+
   function purchaseCard(r) {
     const pend = (r.estado_pago || 'Pagado') === 'Pendiente';
     const medio = r.medio_pago || 'BANCO_FISCAL';
     const total = purchaseTotal(r);
     const landed = Number(r.costo_landed != null ? r.costo_landed : Number(r.costo_unitario || 0) + Number(r.flete_asignado || 0));
-    const search = [r.fecha, r.factura, r.producto_nombre, r.sku, r.medio_pago, r.estado_pago].join(' ').toLowerCase();
+    const search = purchaseSearch(r);
     return `<div class="biz" data-search-item data-search="${esc(search)}">
       <div class="biz-top">
         <div class="row-ic ${pend ? 'amber' : 'blue'}">${ic('truck')}</div>
@@ -61,9 +65,9 @@
         <div class="list-head">
           <div class="list-title">${ic('truck')} Compras y fletes <span class="count-badge" data-search-count>${list.length}</span></div>
         </div>
-        <div class="list">${list.map(purchaseCard).join('')}</div>
+        ${UI.pagedList('purchases-list', { items: list, render: purchaseCard, search: purchaseSearch })}
         ${UI.searchEmpty('No hay compras que coincidan con la búsqueda.')}
-        <div class="info-note">${ic('info')} El <b>costo landed</b> suma el flete repartido por unidad (por valor o por unidades). Las compras a crédito quedan pendientes hasta que registres el pago.</div>
+        <div class="info-note">${ic('info')} El <b>costo landed</b> suma el flete repartido por unidad. Las compras a crédito quedan pendientes hasta que registres el pago.</div>
       ` : UI.empty({
         icon: 'truck',
         title: 'Sin compras en el periodo',
@@ -73,15 +77,12 @@
     </div>`;
   }
 
+  let openPurchaseFormHook = null;
+
   async function openForm() {
     const prods = await api('/api/products');
     state.productsCache = prods;
-    if (!prods.length) {
-      UI.toast('Primero crea un producto en Inventario.', 'warning');
-      go('inventario', 'inventory');
-      return;
-    }
-    const p0 = prods[0];
+    const p0 = prods[0] || { costo_promedio_landed: 0, precio_sugerido: 0 };
     const body = `<form id="purchase-form" data-form="purchase" class="sheet-stack-body" novalidate>
       <div class="form-grid">
         <div class="field">
@@ -94,9 +95,16 @@
         </div>
         <div class="field span2">
           <label for="pc-sku">Producto</label>
-          <select class="select" id="pc-sku" name="sku">
-            ${prods.map((p) => `<option value="${esc(p.sku)}">${esc(p.nombre)} · stock ${Number(p.stock_actual)}</option>`).join('')}
-          </select>
+          <div class="row-flex" style="gap:8px;align-items:stretch">
+            <div class="grow">
+              <select class="select" id="pc-sku" name="sku">
+                ${prods.length
+                  ? prods.map((p) => `<option value="${esc(p.sku)}">${esc(p.nombre)} · stock ${Number(p.stock_actual)}</option>`).join('')
+                  : '<option value="">Sin productos: crea uno nuevo con +</option>'}
+              </select>
+            </div>
+            <button type="button" class="icon-action green" data-action="purchase-new-product" aria-label="Crear producto nuevo" title="Crear producto sin salir de la compra">${ic('package-plus')}</button>
+          </div>
         </div>
         <div class="field">
           <label for="pc-q">Cantidad</label>
@@ -109,10 +117,6 @@
         <div class="field">
           <label for="pc-ft">Flete total</label>
           <div class="input-row"><input id="pc-ft" name="flete_total" type="number" inputmode="decimal" min="0" step="0.01" value="0" /><span class="suffix">CUP</span></div>
-        </div>
-        <div class="field">
-          <label for="pc-crit">Repartir flete</label>
-          <select class="select" id="pc-crit" name="flete_criterio"><option value="VALOR">Por valor</option><option value="UNIDADES">Por unidades</option></select>
         </div>
         <div class="field">
           <label for="pc-med">Medio de pago</label>
@@ -137,7 +141,7 @@
       </div>
     </form>`;
     const footer = `
-      <button type="button" class="btn btn-neutral" data-action="close-sheet">Cancelar</button>
+      <button type="button" class="btn btn-neutral" data-action="cancel-sheet">Cancelar</button>
       <button type="submit" form="purchase-form" class="btn btn-primary">${ic('check')} Guardar compra</button>`;
     const s = UI.sheet({ title: 'Registrar compra', sub: 'El stock y el costo landed se recalculan automáticamente', body, footer });
     const $ = (n) => s.el.querySelector('#pc-' + n);
@@ -160,6 +164,78 @@
     });
     sync();
     void est;
+
+    openPurchaseFormHook = (product) => {
+      if (!product || !product.sku) return;
+      if (!prods.some((x) => x.sku === product.sku)) prods.push(product);
+      const sel = $('sku');
+      const empty = sel.querySelector('option[value=""]');
+      if (empty) empty.remove();
+      if (!Array.from(sel.options).some((o) => o.value === product.sku)) {
+        const opt = document.createElement('option');
+        opt.value = product.sku;
+        opt.textContent = `${product.nombre} · stock ${Number(product.stock_actual || 0)}`;
+        sel.appendChild(opt);
+      }
+      sel.value = product.sku;
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      sync();
+    };
+  }
+
+  function openInlineProduct() {
+    const body = `<form id="purchase-product-form" data-form="product-quick" class="sheet-stack-body" novalidate>
+      <div class="form-grid">
+        <div class="field">
+          <label for="pp-sku">SKU</label>
+          <input class="input mono" id="pp-sku" name="sku" placeholder="Ej. ALI-001" autocomplete="off" autocapitalize="characters" />
+        </div>
+        <div class="field">
+          <label for="pp-unidad">Unidad</label>
+          <input class="input" id="pp-unidad" name="unidad" value="Unidad" autocomplete="off" />
+        </div>
+        <div class="field span2">
+          <label for="pp-nombre">Nombre del producto</label>
+          <input class="input" id="pp-nombre" name="nombre" placeholder="Ej. Arroz grano largo 1 kg" autocomplete="off" />
+        </div>
+        <div class="field">
+          <label for="pp-cat">Categoría</label>
+          <input class="input" id="pp-cat" name="categoria" value="General" autocomplete="off" />
+        </div>
+        <div class="field">
+          <label for="pp-precio">Precio de venta</label>
+          <div class="input-row"><input id="pp-precio" name="precio_sugerido" type="number" inputmode="decimal" min="0" step="0.01" value="0" /><span class="suffix">CUP</span></div>
+        </div>
+      </div>
+      <div class="form-note">${ic('info')} El producto se crea con stock 0 y queda seleccionado en esta compra; el stock y el costo landed se calculan al guardar la compra.</div>
+    </form>`;
+    const footer = `
+      <button type="button" class="btn btn-neutral" data-action="cancel-sheet">Cancelar</button>
+      <button type="submit" form="purchase-product-form" class="btn btn-primary">${ic('check')} Crear y seleccionar</button>`;
+    UI.sheet({ title: 'Nuevo producto', sub: 'Crear producto sin salir de la compra', body, footer });
+  }
+
+  async function saveInlineProduct(form) {
+    const el = (n) => form.elements[n];
+    const body = {
+      sku: String(el('sku').value || '').trim(),
+      nombre: String(el('nombre').value || '').trim(),
+      unidad: String(el('unidad').value || '').trim() || 'Unidad',
+      categoria: String(el('categoria').value || '').trim() || 'General',
+      precio_sugerido: Number(el('precio_sugerido').value) || 0,
+      stock_actual: 0,
+      costo_inicial: 0,
+    };
+    if (!body.sku) throw new Error('El SKU es obligatorio.');
+    if (!body.nombre) throw new Error('El nombre del producto es obligatorio.');
+    await api('/api/products', { method: 'POST', body: JSON.stringify(body) });
+    UI.closeLayer();
+    UI.toast('Producto creado y seleccionado.');
+    let list = [];
+    try { list = await api('/api/products'); } catch (_) { list = []; }
+    state.productsCache = list;
+    const created = (Array.isArray(list) && list.find((x) => x.sku === body.sku)) || Object.assign({}, body);
+    if (typeof openPurchaseFormHook === 'function') openPurchaseFormHook(created);
   }
 
   async function save(form) {
@@ -171,12 +247,12 @@
       cantidad: Number(el('cantidad').value),
       costo_unitario: Number(el('costo_unitario').value),
       flete_total: Number(el('flete_total').value) || 0,
-      flete_criterio: el('flete_criterio').value,
       documentado: el('documentado').checked,
       medio_pago: el('medio_pago').value,
       estado_pago: el('estado_pago').value,
     };
     if (!body.fecha) throw new Error('La fecha es obligatoria.');
+    if (!body.sku) throw new Error('Selecciona un producto o crea uno nuevo.');
     if (!(body.cantidad > 0)) throw new Error('La cantidad debe ser mayor que 0.');
     if (!(body.costo_unitario > 0)) throw new Error('El costo unitario debe ser mayor que 0.');
     await api('/api/purchases', { method: 'POST', body: JSON.stringify(body) });
@@ -199,8 +275,10 @@
 
   Object.assign(Actions, {
     'new-purchase': () => openForm(),
+    'purchase-new-product': () => openInlineProduct(),
     'purchase-del': (t) => remove(t.dataset.id),
     'submit:purchase': (form) => save(form),
+    'submit:product-quick': (form) => saveInlineProduct(form),
   });
 
   Screens.purchases = {

@@ -1,8 +1,14 @@
-/* ERP Cuba Pro — Pantalla Caja (flujo de efectivo, NCC2, pagos ONAT) */
+/* ERP Cuba Menta — Pantalla Caja (flujo de efectivo, NCC2, pagos ONAT) */
 (function () {
   'use strict';
 
   const MEDIO_LBL = { EFECTIVO: 'Efectivo', BANCO_FISCAL: 'Banco fiscal' };
+
+  function movementSearch(r) {
+    const m = r.m || r;
+    const medio = m.medio === 'EFECTIVO' ? 'Efectivo' : 'Banco fiscal';
+    return [m.fecha, m.concepto, medio, m.tipo].join(' ').toLowerCase();
+  }
 
   function movementCard(m, saldo) {
     const ing = m.tipo === 'INGRESO';
@@ -117,7 +123,7 @@
           <div class="list-head">
             <div class="list-title">${ic('list')} Movimientos <span class="count-badge" data-search-count>${rows.length}</span></div>
           </div>
-          <div class="list">${rows.map((r) => movementCard(r.m, r.saldo)).join('')}</div>
+          ${UI.pagedList('cash-list', { items: rows, render: (r) => movementCard(r.m, r.saldo), search: movementSearch })}
           ${UI.searchEmpty('No hay movimientos que coincidan con la búsqueda.')}
           <div class="card tight">
             <div class="summary-list">
@@ -180,7 +186,7 @@
       <div class="form-note">${ic('info')} Los movimientos manuales no afectan ventas ni gastos: solo entran o salen de caja/banco según el medio elegido.</div>
     </form>`;
     const footer = `
-      <button type="button" class="btn btn-neutral" data-action="close-sheet">Cancelar</button>
+      <button type="button" class="btn btn-neutral" data-action="cancel-sheet">Cancelar</button>
       <button type="submit" form="cash-form" class="btn btn-primary">${ic('check')} Guardar movimiento</button>`;
     UI.sheet({ title: 'Movimiento manual de caja', sub: 'Entradas o salidas que no vienen de ventas, compras o gastos', body, footer });
   }

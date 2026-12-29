@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * Menta ERP Cuba — Parche nativo de Android aplicado en CI después de `npx cap add/sync android`.
+ * ERP Cuba Menta — Parche nativo de Android aplicado en CI después de `npx cap add/sync android`.
  *
  * Objetivo: pantalla completa real (edge-to-edge) sin bandas negras en la barra de estado
  * ni en la barra de gestos, con colores e iconos que siguen el tema claro/oscuro de la app.
@@ -60,7 +60,7 @@ import com.getcapacitor.BridgeActivity;
 import java.util.Locale;
 
 /**
- * Shell nativo edge-to-edge de Menta ERP Cuba.
+ * Shell nativo edge-to-edge de ERP Cuba Menta.
  * La WebView ocupa toda la pantalla; las barras del sistema son transparentes y los
  * insets reales se comunican al frontend mediante el bridge "ERPAndroid".
  */
@@ -231,8 +231,8 @@ fs.writeFileSync(path.join(resValues, 'colors.xml'), colorsXml, 'utf8');
 // Nombre visible de la app (lanzador, Ajustes, título de actividad)
 const stringsXml = `<?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Menta ERP Cuba</string>
-    <string name="title_activity_main">Menta ERP Cuba</string>
+    <string name="app_name">ERP Cuba Menta</string>
+    <string name="title_activity_main">ERP Cuba Menta</string>
     <string name="package_name">${pkg}</string>
     <string name="custom_url_scheme">${pkg}</string>
 </resources>
@@ -259,7 +259,7 @@ if (fs.existsSync(assetRoot)) {
   // Fondo adaptativo del icono: verde Menta Aqua
   fs.writeFileSync(
     path.join(resValues, 'ic_launcher_background.xml'),
-    `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#12A47C</color>\n</resources>\n`,
+    `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#119B76</color>\n</resources>\n`,
     'utf8'
   );
 }
@@ -308,5 +308,5 @@ if (patchedGradle !== gradle) {
 
 console.log('[patch-android] MainActivity parcheada:', path.relative(root, mainActivityPath));
 console.log('[patch-android] styles.xml y colors.xml actualizados (fondo claro, barras transparentes)');
-console.log(`[patch-android] Iconos y splash Menta ERP Cuba aplicados (${copiedAssets} archivos)`);
+console.log(`[patch-android] Iconos y splash ERP Cuba Menta aplicados (${copiedAssets} archivos)`);
 console.log(`[patch-android] Firma estable aplicada · versionCode ${versionCode} · versionName ${versionName}`);

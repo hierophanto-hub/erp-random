@@ -1,4 +1,4 @@
-/* ERP Cuba Pro — Pantalla Análisis (producto, cartera GMROI y ficha de costos) */
+/* ERP Cuba Menta — Pantalla Análisis (producto, cartera GMROI y ficha de costos) */
 (function () {
   'use strict';
 
@@ -346,14 +346,13 @@
       return;
     }
 
-    const cards = rows.map(({ p, a, venta }) => {
+    const cardFor = ({ p, a, venta }) => {
       const ok = (p.compra > 0 || p.compra_reposicion > 0) && p.precio > 0;
       const ver = !ok ? 'Faltan datos' : !p.vendidas ? (a.neto > 0 ? 'Sin ventas en rango' : a.v[0]) : a.v[0];
       const code = !ok ? 'idle' : a.vCode;
       const tone = code === 'ok' ? 'green' : code === 'warn' ? 'amber' : code === 'loss' ? 'rose' : 'neutral';
       const gmroiTone = p.gmroi >= 4 ? 'green' : p.gmroi >= 2 ? 'amber' : 'rose';
-      const search = [p.nombre, p.sku, p.categoria, ver].join(' ').toLowerCase();
-      return `<div class="biz" data-search-item data-search="${esc(search)}">
+      return `<div class="biz" data-search-item>
         <div class="biz-top">
           <div class="row-ic ${tone === 'neutral' ? 'neutral' : tone}">${ic(code === 'loss' ? 'trending-down' : code === 'warn' ? 'alert-circle' : 'package')}</div>
           <div class="biz-main">
@@ -383,7 +382,12 @@
           </div>
         </div>
       </div>`;
-    }).join('');
+    };
+    const searchFor = ({ p, a }) => {
+      const ok = (p.compra > 0 || p.compra_reposicion > 0) && p.precio > 0;
+      const ver = !ok ? 'Faltan datos' : !p.vendidas ? (a.neto > 0 ? 'Sin ventas en rango' : a.v[0]) : a.v[0];
+      return [p.nombre, p.sku, p.categoria, ver].join(' ').toLowerCase();
+    };
 
     body.innerHTML = `<div class="stack">
       <div class="info-note">${ic('info')} Rango analizado: <b>${esc(d.start)} → ${esc(d.end)}</b> (${d.period_days} días) · Base de costo: <b>${AN.useReposicion ? 'Reposición (última compra)' : 'Costo promedio'}</b> · GMROI ≥ 4x verde, 2–3,99x ámbar, &lt; 2x rojo.</div>
@@ -393,7 +397,7 @@
       <div class="list-head">
         <div class="list-title">${ic('layers')} Cartera por ganancia mensual <span class="count-badge" data-search-count>${rows.length}</span></div>
       </div>
-      <div class="list">${cards}</div>
+      ${UI.pagedList('cartera-list', { items: rows, render: cardFor, search: searchFor })}
       ${UI.searchEmpty('No hay productos que coincidan con la búsqueda.')}
     </div>`;
   }

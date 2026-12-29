@@ -23,7 +23,14 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
-      - name: Install Capacitor dependencies & native plugins
+      - name: Verify preinstalled Android SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools"
+          SDKM=$(command -v sdkmanager || ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -1)
+          yes | "$SDKM" --licenses >/dev/null || true
+
+      - name: Install Capacitor dependencies
         run: npm install
 
       - name: Generate and sync Android project
@@ -33,36 +40,8 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Apply custom ERP Cuba Menta app icons
-        run: |
-          python3 - << 'PYEOF'
-          import os, subprocess
-          try:
-              from PIL import Image
-          except ImportError:
-              subprocess.check_call(["pip", "install", "-q", "Pillow"])
-              from PIL import Image
-          src = Image.open("resources/icon.png").convert("RGBA")
-          sizes = {
-              "mipmap-mdpi": 48,
-              "mipmap-hdpi": 72,
-              "mipmap-xhdpi": 96,
-              "mipmap-xxhdpi": 144,
-              "mipmap-xxxhdpi": 192,
-          }
-          res_root = "android/app/src/main/res"
-          for folder, sz in sizes.items():
-              d = os.path.join(res_root, folder)
-              if os.path.isdir(d):
-                  im = src.resize((sz, sz), Image.LANCZOS)
-                  im.save(os.path.join(d, "ic_launcher.png"))
-                  im.save(os.path.join(d, "ic_launcher_round.png"))
-                  im.save(os.path.join(d, "ic_launcher_foreground.png"))
-          print("Custom icons applied to Android mipmap folders.")
-          PYEOF
-
-      - name: Apply stable update signing and version
-        run: node scripts/sign-android.mjs
+      - name: Patch native Android shell (edge-to-edge, splash, icons, stable signing)
+        run: node scripts/patch-android.mjs
 
       - name: Build Debug APK
         working-directory: android
