@@ -1,4 +1,4 @@
-/* Menta ERP Cuba — Pantalla Configuración Fiscal (perfil, año, impuestos, respaldo) */
+/* ERP Cuba Pro — Pantalla Configuración Fiscal (perfil, año, impuestos, respaldo) */
 (function () {
   'use strict';
 
@@ -35,8 +35,6 @@
     const profiles = cfg.profiles || {};
     const taxes = cfg.taxes || [];
     const profLabel = profiles[cfg.tipo_entidad] ? profiles[cfg.tipo_entidad].label : cfg.tipo_entidad;
-    const lastBackup = window.ERP_BACKUP && window.ERP_BACKUP.lastExportLabel ? window.ERP_BACKUP.lastExportLabel() : 'Nunca';
-    const reminder = window.ERP_BACKUP && window.ERP_BACKUP.reminderInfo ? window.ERP_BACKUP.reminderInfo() : null;
 
     el.innerHTML = `<div class="screen">
       <div class="card tight">
@@ -172,7 +170,6 @@
           <div class="mini"><div class="l">Productos</div><div class="v num">${stats.productos}</div></div>
           <div class="mini"><div class="l">Clientes</div><div class="v num">${stats.clientes}</div></div>
           <div class="mini"><div class="l">Trabajadores</div><div class="v num">${stats.trabajadores}</div></div>
-          <div class="mini"><div class="l">Ajustes de inventario</div><div class="v num">${stats.ajustes_inventario != null ? stats.ajustes_inventario : 0}</div></div>
           <div class="mini"><div class="l">Almacenamiento</div><div class="v num">${stats.storage_kb} KB</div></div>
         </div>` : ''}
         <div class="stack stack-sm" style="margin-top:14px">
@@ -190,11 +187,6 @@
             <div class="card-sub">Todos los datos viven en este dispositivo, sin internet ni servidor. Exporta una copia periódicamente y guárdala fuera del teléfono.</div>
           </div>
         </div>
-        ${reminder ? `<div class="alert amber" style="margin-top:12px">${ic('database-backup')}<div class="alert-body"><b>Respaldo pendiente:</b> ${reminder.never ? 'nunca has exportado una copia' : 'han pasado ' + reminder.days + ' días desde tu último respaldo'}. <button type="button" class="section-link" style="min-height:0;padding:0;font-size:12.5px" data-action="cfg-snooze">Recordar en 3 días</button></div></div>` : ''}
-        <div class="mini-grid" style="margin-top:14px">
-          <div class="mini"><div class="l">Último respaldo</div><div class="v num" style="font-size:13px">${esc(lastBackup)}</div></div>
-          <div class="mini"><div class="l">Copia de seguridad</div><div class="v ${reminder ? 't-amber' : 't-green'}" style="font-size:13px">${reminder ? 'Pendiente' : 'Al día'}</div></div>
-        </div>
         <div class="stack stack-sm" style="margin-top:14px">
           <button type="button" class="btn btn-primary" data-action="cfg-export">${ic('download')} Exportar respaldo (.json)</button>
           <label class="btn btn-neutral" style="cursor:pointer">
@@ -203,26 +195,21 @@
           </label>
           <button type="button" class="btn btn-outline" data-action="cfg-reset" style="color:var(--amber-strong);border-color:var(--amber)">${ic('rotate-ccw')} Restablecer datos demo</button>
         </div>
-        <div class="form-note" style="margin-top:10px"><b>Exportar</b> guarda todos tus datos en un archivo .json (en el teléfono se abre el menú para guardarlo o compartirlo). <b>Importar</b> valida el archivo, te muestra un resumen y pide confirmación antes de reemplazar los datos; si algo falla, tus datos actuales se conservan. Al importar o restablecer la app se recarga.</div>
+        <div class="form-note" style="margin-top:10px">Al importar o restablecer se reemplazan todos los datos actuales del ERP y la app se recarga.</div>
       </div>
     </div>`;
 
     const fileInput = el.querySelector('#cfg-import');
     if (fileInput) {
-      fileInput.addEventListener('change', async () => {
+      fileInput.addEventListener('change', () => {
         const f = fileInput.files && fileInput.files[0];
         if (!f) return;
         try {
-          if (window.ERP_BACKUP && window.ERP_BACKUP.importJson) {
-            const res = await window.ERP_BACKUP.importJson(f);
-            if (res && res.status === 'cancelled') UI.toast('Importación cancelada. Tus datos no se modificaron.', 'info');
-            else if (res && res.status === 'imported') UI.toast('Respaldo importado correctamente.');
-          }
+          if (window.ERP_BACKUP && window.ERP_BACKUP.importJson) window.ERP_BACKUP.importJson(f);
         } catch (e) {
-          UI.toast((e && e.message) || 'No se pudo importar el respaldo.', 'error');
-        } finally {
-          fileInput.value = '';
+          UI.toast(e.message || 'No se pudo importar el respaldo.', 'error');
         }
+        fileInput.value = '';
       });
     }
   }
@@ -283,31 +270,14 @@
   async function exportBackup() {
     if (!window.ERP_BACKUP || !window.ERP_BACKUP.exportJson) { UI.toast('Respaldo no disponible.', 'error'); return; }
     try {
-      const res = await window.ERP_BACKUP.exportJson();
-      if (res && res.status === 'shared') {
-        UI.toast('Respaldo listo: elige dónde guardarlo o compartirlo.');
-        refresh();
-      } else if (res && res.status === 'downloaded') {
-        UI.toast('Respaldo exportado correctamente.');
-        refresh();
-      } else if (res && res.status === 'manual') {
-        UI.toast('Copia el contenido del respaldo y guárdalo en un lugar seguro.', 'info');
-      } else if (res && res.status === 'cancelled') {
-        UI.toast('Exportación cancelada. No se marcó como respaldado.', 'info');
-      }
+      await window.ERP_BACKUP.exportJson();
     } catch (e) {
-      UI.toast((e && e.message) || 'No se pudo exportar el respaldo.', 'error');
+      UI.toast(e.message || 'No se pudo exportar el respaldo.', 'error');
     }
   }
 
-  async function resetDemo() {
-    if (!window.ERP_BACKUP || !window.ERP_BACKUP.resetDemo) { UI.toast('Restablecer demo no disponible.', 'error'); return; }
-    try {
-      const res = await window.ERP_BACKUP.resetDemo();
-      if (res && res.status === 'cancelled') UI.toast('Restablecimiento cancelado. Tus datos no se modificaron.', 'info');
-    } catch (e) {
-      UI.toast((e && e.message) || 'No se pudo restablecer la base demo.', 'error');
-    }
+  function resetDemo() {
+    if (window.ERP_BACKUP && window.ERP_BACKUP.resetDemo) window.ERP_BACKUP.resetDemo();
   }
 
   async function clearData(mode) {
@@ -333,11 +303,6 @@
     'cfg-year': (t) => applyYear(Number(t.dataset.year)),
     'cfg-profile': (t) => applyProfile(t.dataset.profile),
     'cfg-export': () => exportBackup(),
-    'cfg-snooze': () => {
-      if (window.ERP_BACKUP && window.ERP_BACKUP.snoozeReminder) window.ERP_BACKUP.snoozeReminder(3);
-      UI.toast('Recordatorio de respaldo pospuesto 3 días.', 'info');
-      refresh();
-    },
     'cfg-reset': () => resetDemo(),
     'cfg-clear-ops': () => clearData('operations'),
     'cfg-clear-all': () => clearData('all'),

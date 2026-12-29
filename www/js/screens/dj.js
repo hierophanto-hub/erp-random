@@ -1,4 +1,4 @@
-/* Menta ERP Cuba — Pantalla Declaración Jurada (DJ-01, DJ-08, Socios) */
+/* ERP Cuba Pro — Pantalla Declaración Jurada (DJ-01, DJ-08, Socios) */
 (function () {
   'use strict';
 

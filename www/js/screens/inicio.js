@@ -1,4 +1,4 @@
-/* Menta ERP Cuba — Pantalla Inicio (Dashboard) */
+/* ERP Cuba Pro — Pantalla Inicio (Dashboard) */
 (function () {
   'use strict';
 
@@ -16,6 +16,9 @@
     const taxTotal = Number(d.taxes && d.taxes.total) || 0;
     const taxUtil = Number(d.taxes && d.taxes.utilidades) || 0;
     const fitHero = UI.fitClass(money(d.efectivo_total), 13, 16);
+    const lastBk = window.ERP_BACKUP && window.ERP_BACKUP.getLastBackupTs ? window.ERP_BACKUP.getLastBackupTs() : 0;
+    const daysSinceBk = lastBk ? Math.floor((Date.now() - lastBk) / 86400000) : 999;
+    const showBkRemind = Number(d.num_ventas || 0) > 0 && daysSinceBk >= 7;
 
     el.innerHTML = `<div class="screen">
       <button type="button" class="hero" data-action="go" data-tab="finanzas" data-sub="cashflow" aria-label="Ver flujo de caja">
@@ -40,6 +43,11 @@
       ${low.length ? `<button type="button" class="alert rose" data-action="go" data-tab="inventario" data-sub="inventory">
         ${ic('alert-triangle')}
         <div class="alert-body"><b>Stock crítico (${low.length}):</b> ${esc(low.slice(0, 4).map((p) => `${p.nombre} (${p.stock_actual}/${p.stock_min})`).join(', '))}${low.length > 4 ? '…' : ''}</div>
+      </button>` : ''}
+
+      ${showBkRemind ? `<button type="button" class="alert amber" data-action="go" data-tab="fiscal" data-sub="config">
+        ${ic('database-backup')}
+        <div class="alert-body"><b>Recordatorio de respaldo:</b> ${lastBk ? `Hace ${daysSinceBk} días` : 'Aún no has exportado'} una copia de tus datos. Toca para respaldar.</div>
       </button>` : ''}
 
       <div class="kpi-grid">
@@ -71,6 +79,8 @@
           </div>
         </div>
       </div>
+
+
 
       <div class="card">
         <div class="row-flex between">
@@ -170,7 +180,7 @@
   Screens.dashboard = {
     title: 'Inicio',
     period: true,
-    fab: { label: 'Nuevo registro', icon: 'plus', action: 'quick-menu', only: true },
+    fab: { label: 'Nueva venta', icon: 'plus', action: 'new-sale' },
     render,
   };
 })();

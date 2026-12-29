@@ -1,4 +1,4 @@
-/* Menta ERP Cuba — Pantalla Rentabilidad */
+/* ERP Cuba Pro — Pantalla Rentabilidad */
 (function () {
   'use strict';
 
@@ -9,19 +9,14 @@
     return 'rose';
   }
 
-  function rankSearch(r) {
-    return `${r.nombre} ${r.sku} ${r.margen_pct}`.toLowerCase();
-  }
-
   function rankCard(r, i, totalVentas) {
     const share = totalVentas > 0 ? (Number(r.ventas) / totalVentas) * 100 : 0;
     const tone = marginTone(r.margen_pct);
     const gan = Number(r.ganancia || 0);
-    const search = rankSearch(r);
-    const pos = r._rank != null ? r._rank : i;
+    const search = `${r.nombre} ${r.sku} ${r.margen_pct}`.toLowerCase();
     return `<div class="biz" data-search-item data-search="${esc(search)}">
       <div class="biz-top">
-        <div class="row-ic ${tone === 'green' ? '' : tone} num">#${pos + 1}</div>
+        <div class="row-ic ${tone === 'green' ? '' : tone} num">#${i + 1}</div>
         <div class="biz-main">
           <div class="biz-title">${esc(r.nombre)}</div>
           <div class="biz-meta"><span class="mono">${esc(r.sku || '')}</span><span class="sep">·</span><span class="num">Ventas ${fmt(r.ventas)}</span></div>
@@ -41,9 +36,8 @@
   async function render(el, token) {
     const p = await api(`/api/profitability?${periodQuery()}`);
     if (token !== App.token) return;
-    const ranking = (p.ranking || []).map((r, i) => Object.assign({ _rank: i }, r));
+    const ranking = p.ranking || [];
     const totalVentas = ranking.reduce((s, r) => s + Number(r.ventas || 0), 0);
-    const card = (r, i) => rankCard(r, i, totalVentas);
 
     el.innerHTML = `<div class="screen">
       <div class="kpi-grid">
@@ -60,7 +54,7 @@
         <div class="list-head">
           <div class="list-title">${ic('trophy')} Ranking por producto <span class="count-badge" data-search-count>${ranking.length}</span></div>
         </div>
-        ${UI.pagedList('ranking-list', { items: ranking, render: card, search: rankSearch })}
+        <div class="list">${ranking.map((r, i) => rankCard(r, i, totalVentas)).join('')}</div>
         ${UI.searchEmpty('No hay productos que coincidan con la búsqueda.')}
         <div class="info-note">${ic('info')} El margen por producto usa el <b>costo histórico congelado</b> al momento de cada venta. El ROI compara la utilidad neta del periodo contra costo de ventas + gastos.</div>
       ` : UI.empty({

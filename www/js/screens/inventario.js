@@ -1,4 +1,4 @@
-/* Menta ERP Cuba — Pantalla Inventario (Productos) */
+/* ERP Cuba Pro — Pantalla Inventario (Productos) */
 (function () {
   'use strict';
 
@@ -15,26 +15,6 @@
     return Math.round(d) + ' d';
   }
 
-  function productSearch(p) {
-    return [p.sku, p.nombre, p.categoria, p.unidad].join(' ').toLowerCase();
-  }
-
-  function adjustTypeLabel(t) {
-    return ({ MERMA: 'Merma', ROTURA: 'Rotura', CONTEO: 'Conteo', AJUSTE_POS: 'Ajuste positivo', AJUSTE_NEG: 'Ajuste negativo' })[t] || t;
-  }
-
-  function adjustRow(a) {
-    const d = Number(a.delta || 0);
-    return `<div class="adjust-row">
-      <div class="adjust-row-main">
-        <div class="adjust-row-title">${esc(a.producto_nombre || a.sku)}</div>
-        <div class="adjust-row-meta"><span class="mono">${esc(a.sku)}</span> · ${esc(adjustTypeLabel(a.tipo))} · <span class="num">${esc(a.fecha)}</span></div>
-        <div class="adjust-row-meta">${esc(a.motivo || '')} · Stock ${Number(a.stock_anterior)} → <b class="num">${Number(a.stock_nuevo)}</b></div>
-      </div>
-      <div class="adjust-row-delta num ${d >= 0 ? 't-green' : 't-rose'}">${d > 0 ? '+' : ''}${d}</div>
-    </div>`;
-  }
-
   function productCard(p) {
     const stock = Number(p.stock_actual || 0);
     const min = Number(p.stock_min || 0);
@@ -43,7 +23,7 @@
     const precio = Number(p.precio_sugerido || 0);
     const valLanded = stock * landed;
     const valVenta = stock * precio;
-    const search = productSearch(p);
+    const search = [p.sku, p.nombre, p.categoria, p.unidad].join(' ').toLowerCase();
     return `<div class="biz" data-search-item data-search="${esc(search)}">
       <div class="biz-top">
         <div class="row-ic ${low ? 'rose' : 'blue'}">${ic(low ? 'alert-triangle' : 'package')}</div>
@@ -67,7 +47,6 @@
         </div>
         <div class="biz-actions">
           <button type="button" class="icon-action green" data-action="prod-analyze" data-sku="${esc(p.sku)}" aria-label="Analizar ${esc(p.nombre)}" title="Analizar costo y rentabilidad">${ic('calculator')}</button>
-          <button type="button" class="icon-action amber" data-action="prod-adjust" data-sku="${esc(p.sku)}" aria-label="Ajustar stock de ${esc(p.nombre)}" title="Ajustar stock">${ic('sliders-horizontal')}</button>
           <button type="button" class="icon-action blue" data-action="prod-edit" data-sku="${esc(p.sku)}" aria-label="Editar ${esc(p.nombre)}" title="Editar producto">${ic('pencil')}</button>
           <button type="button" class="icon-action rose" data-action="prod-del" data-sku="${esc(p.sku)}" aria-label="Desactivar ${esc(p.nombre)}" title="Desactivar producto">${ic('trash-2')}</button>
         </div>
@@ -80,13 +59,9 @@
   }
 
   async function render(el, token) {
-    const [prods, adjusts] = await Promise.all([
-      api('/api/products'),
-      api(`/api/adjustments?${periodQuery()}`).catch(() => []),
-    ]);
+    const prods = await api('/api/products');
     if (token !== App.token) return;
     state.productsCache = prods;
-    const adjustments = Array.isArray(adjusts) ? adjusts : [];
 
     const totalVal = prods.reduce((a, p) => a + Number(p.stock_actual || 0) * Number(p.costo_promedio_landed || 0), 0);
     const totalVenta = prods.reduce((a, p) => a + Number(p.stock_actual || 0) * Number(p.precio_sugerido || 0), 0);
@@ -109,16 +84,9 @@
         <div class="list-head">
           <div class="list-title">${ic('package')} Inventario <span class="count-badge" data-search-count>${prods.length}</span></div>
         </div>
-        ${UI.pagedList('products-list', { items: prods, render: productCard, search: productSearch })}
+        <div class="list">${prods.map(productCard).join('')}</div>
         ${UI.searchEmpty('No hay productos que coincidan con la búsqueda.')}
-        ${adjustments.length ? `
-          <div class="list-head" style="margin-top:16px">
-            <div class="list-title">${ic('sliders-horizontal')} Ajustes de inventario del periodo</div>
-            <button type="button" class="section-link" data-action="prod-adjust-history">Ver todos</button>
-          </div>
-          <div class="list">${adjustments.slice(0, 4).map(adjustRow).join('')}</div>
-        ` : ''}
-        <div class="info-note">${ic('info')} El <b>valor landed</b> usa el costo promedio de compra más su flete real. El stock se ajusta automáticamente con ventas, compras, devoluciones y ajustes con motivo.</div>
+        <div class="info-note">${ic('info')} El <b>valor landed</b> usa el costo promedio de compra más su flete real. El stock se ajusta automáticamente con ventas, compras y devoluciones.</div>
       ` : UI.empty({
         icon: 'package',
         title: 'Tu inventario está vacío',
@@ -176,7 +144,7 @@
         : `<div class="form-note">${ic('info')} Si indicas stock inicial, se creará una compra de apertura con su costo para calcular bien el costo landed.</div>`}
     </form>`;
     const footer = `
-      <button type="button" class="btn btn-neutral" data-action="cancel-sheet">Cancelar</button>
+      <button type="button" class="btn btn-neutral" data-action="close-sheet">Cancelar</button>
       <button type="submit" form="product-form" class="btn btn-primary">${ic('check')} ${isEdit ? 'Guardar cambios' : 'Crear producto'}</button>`;
     UI.sheet({ title: isEdit ? 'Editar producto' : 'Nuevo producto', sub: isEdit ? esc(p.sku) : 'Registra un producto para venderlo y controlar su stock', body, footer });
   }
@@ -219,108 +187,10 @@
     refresh();
   }
 
-  function openAdjust(sku) {
-    const p = (state.productsCache || []).find((x) => x.sku === sku);
-    if (!p) { UI.toast('Producto no encontrado.', 'error'); return; }
-    const body = `<form id="adjust-form" data-form="adjust" data-kind="adjust" data-id="${esc(sku)}" class="sheet-stack-body" novalidate>
-      <input type="hidden" name="sku" value="${esc(p.sku)}" />
-      <div class="form-note" style="margin-top:0">${ic('package')} <b>${esc(p.nombre)}</b> · Stock actual: <b class="num">${Number(p.stock_actual)} ${esc(p.unidad || 'u.')}</b></div>
-      <div class="form-grid">
-        <div class="field">
-          <label for="aj-tipo">Tipo de ajuste</label>
-          <select class="select" id="aj-tipo" name="tipo">
-            <option value="MERMA">Merma (pérdida)</option>
-            <option value="ROTURA">Rotura</option>
-            <option value="CONTEO">Conteo físico (fijar stock)</option>
-            <option value="AJUSTE_NEG">Ajuste negativo</option>
-            <option value="AJUSTE_POS">Ajuste positivo</option>
-          </select>
-        </div>
-        <div class="field">
-          <label for="aj-fecha">Fecha</label>
-          <input class="input" id="aj-fecha" name="fecha" type="date" value="${todayStr()}" />
-        </div>
-        <div class="field">
-          <label for="aj-cant" id="aj-cant-label">Cantidad</label>
-          <input class="input num" id="aj-cant" name="cantidad" type="number" inputmode="decimal" min="0" step="any" value="" placeholder="0" />
-        </div>
-        <div class="field">
-          <label for="aj-motivo">Motivo <span class="t-faint">(obligatorio)</span></label>
-          <input class="input" id="aj-motivo" name="motivo" placeholder="Ej. Producto vencido, conteo mensual…" autocomplete="off" />
-        </div>
-      </div>
-      <div class="preview-box" id="aj-preview"></div>
-      <div class="form-note">${ic('info')} El ajuste modifica el stock del producto y queda registrado con fecha y motivo. No afecta ventas, compras ni impuestos.</div>
-    </form>`;
-    const footer = `
-      <button type="button" class="btn btn-neutral" data-action="cancel-sheet">Cancelar</button>
-      <button type="submit" form="adjust-form" class="btn btn-primary">${ic('check')} Aplicar ajuste</button>`;
-    const s = UI.sheet({ title: 'Ajustar stock', sub: `${p.sku} · ${p.nombre}`, body, footer });
-    const $ = (id) => s.el.querySelector('#' + id);
-    const tipoEl = $('aj-tipo'), cantEl = $('aj-cant'), prevEl = $('aj-preview'), lblEl = $('aj-cant-label');
-    const sync = () => {
-      const tipo = tipoEl.value;
-      const actual = Number(p.stock_actual || 0);
-      const val = Number(cantEl.value);
-      lblEl.textContent = tipo === 'CONTEO' ? 'Stock contado (total real)' : 'Cantidad';
-      let nuevo = actual;
-      if (cantEl.value !== '' && isFinite(val)) {
-        if (tipo === 'CONTEO') nuevo = Math.max(0, val);
-        else if (tipo === 'AJUSTE_POS') nuevo = actual + Math.max(0, val);
-        else nuevo = actual - Math.max(0, val);
-      }
-      const delta = Number((nuevo - actual).toFixed(4));
-      prevEl.innerHTML = `
-        <div class="preview-row"><span class="k">Stock actual</span><span class="v num">${actual}</span></div>
-        <div class="preview-row"><span class="k">Stock resultante</span><span class="v num ${nuevo < 0 ? 't-rose' : 't-green'}">${Number(nuevo.toFixed(4))}</span></div>
-        <div class="preview-row total"><span class="k">Diferencia</span><span class="v num ${delta >= 0 ? 't-green' : 't-rose'}">${delta > 0 ? '+' : ''}${delta}</span></div>`;
-    };
-    tipoEl.addEventListener('change', sync);
-    cantEl.addEventListener('input', sync);
-    sync();
-  }
-
-  async function saveAdjust(form) {
-    const el = (n) => form.elements[n];
-    const body = {
-      sku: el('sku').value,
-      tipo: el('tipo').value,
-      fecha: el('fecha').value,
-      cantidad: Number(el('cantidad').value),
-      motivo: el('motivo').value.trim(),
-    };
-    if (!body.fecha) throw new Error('La fecha es obligatoria.');
-    if (el('cantidad').value === '' || !isFinite(body.cantidad)) throw new Error('Indica la cantidad del ajuste.');
-    if (body.tipo === 'CONTEO' && body.cantidad < 0) throw new Error('El stock contado no puede ser negativo.');
-    if (body.tipo !== 'CONTEO' && !(body.cantidad > 0)) throw new Error('La cantidad debe ser mayor que 0.');
-    if (!body.motivo) throw new Error('El motivo del ajuste es obligatorio.');
-    await api('/api/adjustments', { method: 'POST', body: JSON.stringify(body) });
-    UI.closeLayer();
-    UI.toast('Ajuste de inventario registrado.');
-    refresh();
-  }
-
-  async function openAdjustHistory() {
-    const rows = await api(`/api/adjustments?${periodQuery()}`).catch(() => []);
-    const list = Array.isArray(rows) ? rows : [];
-    const searchAdj = (a) => [a.fecha, a.producto_nombre, a.sku, adjustTypeLabel(a.tipo), a.motivo].join(' ').toLowerCase();
-    const body = `<div class="sheet-stack-body">
-      ${list.length ? `
-        <div class="toolbar">${UI.searchBox('Buscar producto, motivo o fecha…')}</div>
-        <div class="list-head"><div class="list-title">${ic('sliders-horizontal')} Ajustes del periodo <span class="count-badge" data-search-count>${list.length}</span></div></div>
-        ${UI.pagedList('adjust-history-list', { items: list, render: adjustRow, search: searchAdj })}
-        ${UI.searchEmpty('No hay ajustes que coincidan con la búsqueda.')}
-      ` : UI.empty({ icon: 'sliders-horizontal', title: 'Sin ajustes en el periodo', text: 'Los ajustes de stock con motivo y fecha aparecerán aquí.' })}
-    </div>`;
-    UI.sheet({ title: 'Historial de ajustes', sub: 'Cambios manuales de stock del periodo', body, footer: `<button type="button" class="btn btn-neutral" data-action="cancel-sheet">Cerrar</button>` });
-  }
-
   Object.assign(Actions, {
     'new-product': () => openForm(null),
     'prod-edit': (t) => openForm(t.dataset.sku),
     'prod-del': (t) => remove(t.dataset.sku),
-    'prod-adjust': (t) => openAdjust(t.dataset.sku),
-    'prod-adjust-history': () => openAdjustHistory(),
     'prod-analyze': (t) => {
       const sku = t.dataset.sku;
       state.costSheetSku = sku;
@@ -329,7 +199,6 @@
       go('inventario', 'costsheet');
     },
     'submit:product': (form) => save(form),
-    'submit:adjust': (form) => saveAdjust(form),
   });
 
   Screens.inventory = {

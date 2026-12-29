@@ -1,4 +1,4 @@
-/* Menta ERP Cuba — Pantalla Resultados (Estado de Rendimiento Financiero NCIF) */
+/* ERP Cuba Pro — Pantalla Resultados (Estado de Rendimiento Financiero NCIF) */
 (function () {
   'use strict';
 

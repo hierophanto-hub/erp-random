@@ -1,4 +1,4 @@
-/* Menta ERP Cuba — Pantalla Glosario de términos */
+/* ERP Cuba Pro — Pantalla Glosario de términos */
 (function () {
   'use strict';
 

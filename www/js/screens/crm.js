@@ -1,4 +1,4 @@
-/* Menta ERP Cuba — Pantalla Clientes (CRM) */
+/* ERP Cuba Pro — Pantalla Clientes (CRM) */
 (function () {
   'use strict';
 
@@ -11,14 +11,10 @@
     return (parts[0][0] + (parts[1] ? parts[1][0] : '')).toUpperCase();
   }
 
-  function clientSearch(c) {
-    return [c.nombre, c.ci_nit, c.telefono, c.email, c.segmento_rfm].join(' ').toLowerCase();
-  }
-
   function clientCard(c) {
     const tone = RFM_TONE[c.segmento_rfm] || 'neutral';
     const porCobrar = Number(c.por_cobrar || 0);
-    const search = clientSearch(c);
+    const search = [c.nombre, c.ci_nit, c.telefono, c.email, c.segmento_rfm].join(' ').toLowerCase();
     return `<div class="biz" data-search-item data-search="${esc(search)}">
       <div class="biz-top">
         <div class="row-ic avatar ${tone === 'neutral' ? 'neutral' : tone}">${esc(initials(c.nombre))}</div>
@@ -68,7 +64,7 @@
         <div class="list-head">
           <div class="list-title">${ic('users')} Cartera <span class="count-badge" data-search-count>${clis.length}</span></div>
         </div>
-        ${UI.pagedList('clients-list', { items: clis, render: clientCard, search: clientSearch })}
+        <div class="list">${clis.map(clientCard).join('')}</div>
         ${UI.searchEmpty('No hay clientes que coincidan con la búsqueda.')}
       ` : UI.empty({
         icon: 'users',
@@ -109,7 +105,7 @@
       <div class="form-note">El segmento RFM (VIP, Frecuente, Regular, Nuevo) se calcula automáticamente con el historial de ventas.</div>
     </form>`;
     const footer = `
-      <button type="button" class="btn btn-neutral" data-action="cancel-sheet">Cancelar</button>
+      <button type="button" class="btn btn-neutral" data-action="close-sheet">Cancelar</button>
       <button type="submit" form="client-form" class="btn btn-primary">${ic('check')} ${c ? 'Guardar cambios' : 'Crear cliente'}</button>`;
     UI.sheet({ title: c ? 'Editar cliente' : 'Nuevo cliente', sub: c ? 'Los cambios de nombre se reflejan en sus ventas' : 'Directorio de clientes', body, footer });
   }

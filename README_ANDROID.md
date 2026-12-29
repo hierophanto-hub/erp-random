@@ -1,56 +1,33 @@
-# Menta ERP Cuba — Proyecto Android 100% Offline (Capacitor)
+# ERP Cuba Menta — Proyecto Android 100% Offline (Capacitor)
 
-Este proyecto empaqueta **Menta ERP Cuba** como una aplicación Android nativa (`.apk`) que funciona **sin internet, sin servidor y sin PC**.
-
-Ya incluye precargada la base de datos de prueba saludable **Mercado Central Habana 2026** (`www/js/seed_data.js`), con el año completo en ganancias, inventario, ventas, compras, gastos, **7 trabajadores en nómina** (pagos mensual, quincenal, semanal y diario), **132 pagos de nómina** vinculados a gastos y **3 escenarios guardados de Declaración Jurada**.
+Esta versión parte directamente del código base del APK donde la **barra superior colapsable funcionaba correctamente**, incorporando las correcciones críticas, de rendimiento, animaciones e identidad visual propia (**ERP Cuba Menta**, `cu.erpcubamenta.app`, instalable en paralelo sin sobrescribir *ERP Cuba Pro*).
 
 ---
 
-## Opción A — Generar el `.apk` GRATIS en GitHub Actions (sin instalar nada en tu PC)
+## Cómo compilar el APK (gratis en GitHub Actions)
 
-1. Crea un repositorio nuevo en GitHub (puede ser **privado** o público).
-2. Sube **todo el contenido** de esta carpeta (incluyendo la carpeta oculta `.github/`).
-3. Entra a la pestaña **Actions** del repositorio.
-4. Verás ejecutarse el flujo **Build Android APK** (o ejecútalo manualmente con **Run workflow**).
-5. Al terminar (~3–5 minutos), abre la ejecución y descarga el artefacto **`menta-erp-cuba-debug-apk`**.
-6. Descomprime el archivo, pasa `app-debug.apk` (o `Menta-ERP-Cuba-debug.apk`) al teléfono Android e instálalo (activa *"Instalar aplicaciones desconocidas"* si Android lo solicita).
+1. Crea un repositorio nuevo en GitHub (privado o público) o actualiza tu repo subiendo **todo el contenido** de esta carpeta, incluyendo `.github/` y `resources/`.
+2. Ve a la pestaña **Actions** y deja correr **Build Android APK (ERP Cuba Menta)** (o lánzalo con **Run workflow**).
+3. El workflow instala automáticamente los plugins nativos de Capacitor (`@capacitor/filesystem`, `@capacitor/share`, `@capacitor/app`, `@capacitor/splash-screen`), reemplaza los íconos por el logo propio de **ERP Cuba Menta** y compila el APK.
+4. Descarga el artefacto **`erp-cuba-menta-debug-apk`**, descomprímelo e instala `app-debug.apk`.
 
 ---
 
-## Opción B — Compilar localmente con Android Studio
+## Correcciones principales incluidas en esta versión
 
-Requisitos: **Node.js 18+**, **Java 17 (JDK)** y **Android Studio** (con Android SDK).
-
-```bash
-npm install
-npx cap add android
-npx cap sync android
-npx cap open android
-```
-
-Dentro de Android Studio:
-- Ve a **Build → Build Bundle(s) / APK(s) → Build APK(s)**.
-- El archivo generado quedará en `android/app/build/outputs/apk/debug/app-debug.apk`.
+- **Plugins nativos reales en `package.json`:** `@capacitor/filesystem`, `@capacitor/share` (respaldo nativo real en Android), `@capacitor/app` (botón físico Atrás cierra menús/hojas antes de salir) y `@capacitor/splash-screen` (sin la "X" azul por defecto).
+- **Ícono propio:** `resources/icon.png`, `www/icon-192.png` y `www/icon-512.png`, aplicados automáticamente a `mipmap-*` durante la compilación.
+- **Splash breve y suave:** logo animado de `0.65 s` con fundido de `0.32 s` (sin flash).
+- **Barra superior original preservada + fluidez:** mantiene exactamente la estructura colapsable de la build que te funcionaba bien, reduciendo `backdrop-filter` de `26px` a `14px` y añadiendo `overscroll-behavior-y: contain`.
+- **Speed-dial compacto en Inicio:** el botón circular `+` en color menta se expande hacia arriba en iconos compactos del mismo color (**Venta** más cerca del pulgar, **Gasto** y **Compra**) con fondo atenuado. Se eliminó la sección duplicada *Acciones rápidas* y se corrigieron todos los botones `data-quick` sin `data-action="quick"`.
+- **Sin destello del FAB al cambiar de pestaña:** el botón flotante espera a que termine de montarse el contenido de la pantalla antes de mostrarse.
+- **Listas de Ventas rápidas:** carga por bloques de **50 en 50** con botón *"Mostrar más"* en vez de pintar todo el año de golpe.
+- **Hojas inferiores con deslizamiento y borradores:** desliza hacia abajo desde la barra/cabecera para cerrar; cerrar con deslizamiento/X/fondo guarda borrador y al reabrir muestra *"Borrador recuperado · Descartar"*. Cancelar o guardar limpia el borrador.
+- **Protección real de datos:** `saveDB()` avisa si el almacenamiento está lleno (ya no finge que guardó); `loadDB()` nunca sobrescribe una base dañada con datos demo; importar respaldo valida el formato y pide confirmación; recordatorio sutil si pasan 7 días sin respaldar; elección inicial entre *Ver datos demo* o *Empezar vacío*.
+- **Reglas de negocio:** ventas a crédito bloqueadas para *Público General*, y corrección del bug de SKU duplicado al desactivar/recrear un producto.
 
 ---
 
-## Respaldo y restauración de datos en el teléfono
+## Base demo incluida
 
-Los datos se almacenan localmente en el dispositivo (`localStorage` dentro del WebView seguro de Android).
-
-Dentro de la app, en **Config. Fiscal → Respaldo Offline (Android / Local)** tienes tres botones:
-- **Exportar respaldo (.json)**: descarga una copia completa de tus datos (productos, ventas, compras, gastos, clientes, nómina y escenarios DJ).
-- **Importar respaldo (.json)**: restaura una copia previa en el mismo teléfono o en otro dispositivo.
-- **Restablecer datos demo**: vuelve a cargar la base saludable *Mercado Central Habana 2026*.
-
----
-
-## Estructura del proyecto
-
-- `www/index.html` — Interfaz completa de Menta ERP Cuba adaptada a móvil/tablet.
-- `www/js/offline_api.js` — Backend ligero en JavaScript que reemplaza a FastAPI + SQLite de forma 100% offline.
-- `www/js/seed_data.js` — Datos demo saludables 2026 exportados desde `erp_demo_completa_2026.db`.
-- `www/vendor/` — Tailwind CSS, Chart.js y Lucide Icons en local (sin CDN).
-- `www/manifest.json` — Metadatos PWA opcionales.
-- `capacitor.config.json` & `package.json` — Configuración de Capacitor 6.
-- `.github/workflows/build-android.yml` — Compilación automática del APK en la nube.
+`www/js/seed_data.js` mantiene la base saludable **Mercado Central Habana 2026** (24 productos, 16 clientes, 852 ventas, 7 trabajadores, 132 pagos de nómina y 3 escenarios DJ).

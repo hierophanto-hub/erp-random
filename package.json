@@ -1,7 +1,7 @@
 {
-  "name": "erp-cuba-pro-android",
-  "version": "1.0.0",
-  "description": "Menta ERP Cuba empaquetado 100% offline para Android con Capacitor",
+  "name": "erp-cuba-menta-android",
+  "version": "2.0.0",
+  "description": "ERP Cuba Menta — app Android 100% offline con plugins nativos Capacitor",
   "scripts": {
     "cap:add": "npx cap add android",
     "cap:sync": "npx cap sync android",
@@ -9,10 +9,11 @@
   },
   "dependencies": {
     "@capacitor/android": "^6.1.2",
-    "@capacitor/app": "^6.0.3",
+    "@capacitor/app": "^6.0.1",
     "@capacitor/core": "^6.1.2",
-    "@capacitor/filesystem": "^6.0.4",
-    "@capacitor/share": "^6.0.4"
+    "@capacitor/filesystem": "^6.0.1",
+    "@capacitor/share": "^6.0.2",
+    "@capacitor/splash-screen": "^6.0.2"
   },
   "devDependencies": {
     "@capacitor/cli": "^6.1.2"

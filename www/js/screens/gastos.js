@@ -1,16 +1,12 @@
-/* Menta ERP Cuba — Pantalla Gastos */
+/* ERP Cuba Pro — Pantalla Gastos */
 (function () {
   'use strict';
-
-  function expenseSearch(e) {
-    return [e.fecha, e.categoria, e.descripcion, e.tipo, e.medio_pago].join(' ').toLowerCase();
-  }
 
   function expenseCard(e) {
     const fijo = e.tipo === 'Fijo';
     const doc = Boolean(e.documentado);
     const medio = e.medio_pago || 'EFECTIVO';
-    const search = expenseSearch(e);
+    const search = [e.fecha, e.categoria, e.descripcion, e.tipo, e.medio_pago].join(' ').toLowerCase();
     return `<div class="biz" data-search-item data-search="${esc(search)}">
       <div class="biz-top">
         <div class="row-ic ${fijo ? 'violet' : 'amber'}">${ic(fijo ? 'building-2' : 'receipt')}</div>
@@ -78,7 +74,7 @@
         <div class="list-head">
           <div class="list-title">${ic('receipt')} Movimientos <span class="count-badge" data-search-count>${items.length}</span></div>
         </div>
-        ${UI.pagedList('expenses-list', { items, render: expenseCard, search: expenseSearch })}
+        <div class="list">${items.map(expenseCard).join('')}</div>
         ${UI.searchEmpty('No hay gastos que coincidan con la búsqueda.')}
       ` : UI.empty({
         icon: 'receipt',
@@ -134,7 +130,7 @@
       <div class="form-note">${ic('info')} Los gastos fijos y variables alimentan el punto de equilibrio, el estado de resultados y el cálculo de la reserva ONAT.</div>
     </form>`;
     const footer = `
-      <button type="button" class="btn btn-neutral" data-action="cancel-sheet">Cancelar</button>
+      <button type="button" class="btn btn-neutral" data-action="close-sheet">Cancelar</button>
       <button type="submit" form="expense-form" class="btn btn-primary">${ic('check')} Guardar gasto</button>`;
     UI.sheet({ title: 'Registrar gasto', sub: 'Se refleja en Resultados, Caja y la reserva ONAT', body, footer });
   }
