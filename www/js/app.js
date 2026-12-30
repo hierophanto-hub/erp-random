@@ -4,34 +4,45 @@
 
   const TABS = [
     { id: 'inicio', label: 'Inicio', icon: 'house', sub: null },
-    { id: 'ventas', label: 'Ventas', icon: 'shopping-bag', sub: 'sales' },
-    { id: 'inventario', label: 'Inventario', icon: 'package', sub: 'inventory' },
-    { id: 'finanzas', label: 'Finanzas', icon: 'wallet', sub: 'expenses' },
-    { id: 'fiscal', label: 'Fiscal', icon: 'landmark', sub: 'dj' },
+    { id: 'movimientos', label: 'Movimientos', icon: 'arrow-left-right', sub: 'movimientos' },
+    { id: 'productos', label: 'Productos', icon: 'package', sub: 'inventory' },
+    { id: 'dinero', label: 'Dinero', icon: 'wallet', sub: 'cashflow' },
+    { id: 'impuestos', label: 'Impuestos', icon: 'landmark', sub: 'dj' },
   ];
 
   const SUBS = {
-    ventas: [
+    movimientos: [
+      { id: 'movimientos', label: 'Todo' },
       { id: 'sales', label: 'Ventas' },
-      { id: 'crm', label: 'Clientes' },
+      { id: 'purchases', label: 'Compras' },
+      { id: 'expenses', label: 'Gastos' },
+    ],
+    productos: [
+      { id: 'inventory', label: 'Existencias' },
+      { id: 'costsheet', label: 'Análisis y precios' },
       { id: 'profitability', label: 'Rentabilidad' },
     ],
-    inventario: [
-      { id: 'inventory', label: 'Productos' },
-      { id: 'purchases', label: 'Compras' },
-      { id: 'costsheet', label: 'Análisis' },
-    ],
-    finanzas: [
-      { id: 'expenses', label: 'Gastos' },
-      { id: 'payroll', label: 'Nómina' },
+    dinero: [
       { id: 'cashflow', label: 'Caja' },
       { id: 'income', label: 'Resultados' },
     ],
-    fiscal: [
+    impuestos: [
       { id: 'dj', label: 'Declaración Jurada' },
-      { id: 'config', label: 'Config. Fiscal' },
-      { id: 'glossary', label: 'Glosario' },
     ],
+  };
+
+  const DRAWER_ROUTES = {
+    clientes: { label: 'Clientes', sub: 'crm' },
+    nomina: { label: 'Nómina', sub: 'payroll' },
+    negocio: { label: 'Mi negocio y régimen', sub: 'config' },
+    ayuda: { label: 'Ayuda y glosario', sub: 'glossary' },
+  };
+
+  const LEGACY_MAP = {
+    ventas: { _default: ['movimientos', 'sales'], sales: ['movimientos', 'sales'], crm: ['clientes', 'crm'], profitability: ['productos', 'profitability'] },
+    inventario: { _default: ['productos', 'inventory'], inventory: ['productos', 'inventory'], purchases: ['movimientos', 'purchases'], costsheet: ['productos', 'costsheet'] },
+    finanzas: { _default: ['dinero', 'cashflow'], expenses: ['movimientos', 'expenses'], payroll: ['nomina', 'payroll'], cashflow: ['dinero', 'cashflow'], income: ['dinero', 'income'] },
+    fiscal: { _default: ['impuestos', 'dj'], dj: ['impuestos', 'dj'], config: ['negocio', 'config'], glossary: ['ayuda', 'glossary'] },
   };
 
   const UI_KEY = 'erp_ui_v1';
@@ -55,13 +66,31 @@
 
   function loadUI() {
     const saved = store.get(UI_KEY, {}) || {};
-    state.ui.tab = TABS.some((t) => t.id === saved.tab) ? saved.tab : 'inicio';
     state.ui.subs = {};
-    ['ventas', 'inventario', 'finanzas', 'fiscal'].forEach((tab) => {
+    const newTabs = ['movimientos', 'productos', 'dinero', 'impuestos'];
+    newTabs.forEach((tab) => {
       const v = saved.subs && saved.subs[tab];
-      if (v) state.ui.subs[tab] = v;
-      state.ui.subs[tab] = subsValid(tab);
+      if (v && (SUBS[tab] || []).some((s) => s.id === v)) state.ui.subs[tab] = v;
     });
+    // Migración desde la navegación anterior (Ventas/Inventario/Finanzas/Fiscal)
+    if (saved.subs && typeof saved.subs === 'object') {
+      Object.keys(LEGACY_MAP).forEach((oldTab) => {
+        const oldSub = saved.subs[oldTab];
+        if (!oldSub) return;
+        const m = LEGACY_MAP[oldTab][oldSub] || LEGACY_MAP[oldTab]._default;
+        if (SUBS[m[0]]) state.ui.subs[m[0]] = m[1];
+      });
+    }
+    newTabs.forEach((tab) => { state.ui.subs[tab] = subsValid(tab); });
+
+    let savedTab = saved.tab;
+    if (LEGACY_MAP[savedTab]) {
+      const oldSub = (saved.subs && saved.subs[savedTab]) || null;
+      const m = LEGACY_MAP[savedTab][oldSub] || LEGACY_MAP[savedTab]._default;
+      savedTab = m[0];
+      if (SUBS[m[0]]) state.ui.subs[m[0]] = m[1];
+    }
+    state.ui.tab = (TABS.some((t) => t.id === savedTab) || DRAWER_ROUTES[savedTab]) ? savedTab : 'inicio';
     state.ui.theme = ['light', 'dark', 'auto'].indexOf(saved.theme) >= 0 ? saved.theme : 'light';
   }
 
@@ -77,6 +106,7 @@
   function currentSub() {
     const tab = state.ui.tab;
     if (tab === 'inicio') return 'dashboard';
+    if (DRAWER_ROUTES[tab]) return DRAWER_ROUTES[tab].sub;
     return subsValid(tab) || 'dashboard';
   }
 
@@ -176,6 +206,22 @@
     el.innerHTML = html;
   }
 
+  function openDrawer() {
+    closeFabMenu();
+    document.body.classList.add('drawer-open');
+    const dr = document.getElementById('side-drawer');
+    const bd = document.getElementById('drawer-backdrop');
+    if (dr) dr.setAttribute('aria-hidden', 'false');
+    if (bd) bd.setAttribute('aria-hidden', 'false');
+    UI.icons();
+  }
+  function closeDrawer() {
+    document.body.classList.remove('drawer-open');
+    const dr = document.getElementById('side-drawer');
+    const bd = document.getElementById('drawer-backdrop');
+    if (dr) dr.setAttribute('aria-hidden', 'true');
+    if (bd) bd.setAttribute('aria-hidden', 'true');
+  }
   function closeFabMenu() {
     document.body.classList.remove('fab-open');
     const fab = document.getElementById('fab');
@@ -192,7 +238,7 @@
     const label = document.getElementById('fab-label');
     closeFabMenu();
     if (!fab) return;
-    const isHomeSpeedDial = state.ui.tab === 'inicio';
+    const isHomeSpeedDial = state.ui.tab === 'inicio' || (state.ui.tab === 'movimientos' && currentSub() === 'movimientos');
     document.body.classList.toggle('has-fab', !!(screen && screen.fab) || isHomeSpeedDial);
     if (isHomeSpeedDial) {
       fab.classList.remove('hidden');
@@ -230,7 +276,7 @@
     const tabEl = document.getElementById('appbar-tab');
     if (tabEl) {
       const tabDef = TABS.find((t) => t.id === tab);
-      tabEl.textContent = tab === 'inicio' ? 'ERP Cuba Menta' : (tabDef ? tabDef.label : 'ERP Cuba Menta');
+      tabEl.textContent = tab === 'inicio' ? 'ERP Cuba Menta' : (DRAWER_ROUTES[tab] ? DRAWER_ROUTES[tab].label : (tabDef ? tabDef.label : 'ERP Cuba Menta'));
     }
     renderTabs();
     renderSubtabs();
@@ -281,16 +327,23 @@
   /* ---------- Navegación ---------- */
   function navigate(tab, sub, opts) {
     opts = opts || {};
-    if (!TABS.some((t) => t.id === tab)) tab = 'inicio';
+    if (LEGACY_MAP[tab]) {
+      const m = LEGACY_MAP[tab][sub] || LEGACY_MAP[tab]._default;
+      tab = m[0];
+      sub = m[1];
+    }
+    if (!TABS.some((t) => t.id === tab) && !DRAWER_ROUTES[tab]) tab = 'inicio';
     const validSubs = SUBS[tab] || [];
     let nextSub = null;
     if (tab === 'inicio') nextSub = 'dashboard';
+    else if (DRAWER_ROUTES[tab]) nextSub = DRAWER_ROUTES[tab].sub;
     else if (sub && validSubs.some((s) => s.id === sub)) nextSub = sub;
     else nextSub = subsValid(tab);
 
     const same = state.ui.tab === tab && (tab === 'inicio' || currentSub() === nextSub);
     state.ui.tab = tab;
-    if (tab !== 'inicio') state.ui.subs[tab] = nextSub;
+    if (tab !== 'inicio' && !DRAWER_ROUTES[tab]) state.ui.subs[tab] = nextSub;
+    closeDrawer();
     saveUI();
 
     if (!opts.fromHistory) {
@@ -418,6 +471,11 @@
       flushDeferredHistory();
       return;
     }
+    if (document.body.classList.contains('drawer-open')) {
+      closeDrawer();
+      pushStateSafe({ tab: state.ui.tab, sub: currentSub() });
+      return;
+    }
     if (UI.hasLayers()) {
       const top = UI.topLayer();
       if (top && top.opts && top.opts.dismissible === false) {
@@ -519,6 +577,17 @@
       if (a === '__speeddial__') { toggleFabMenu(); return; }
       runAction(a);
     },
+    'drawer-open': openDrawer,
+    'drawer-close': closeDrawer,
+    'drawer-go': (t) => { closeDrawer(); navigate(t.dataset.tab, t.dataset.sub || null); },
+    'drawer-backup': () => {
+      closeDrawer();
+      navigate('negocio', 'config');
+      setTimeout(() => {
+        const el = document.querySelector('#backup-card, [data-backup-section]');
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 260);
+    },
     'fab-close': () => closeFabMenu(),
     'fab-pick': (t) => { closeFabMenu(); runAction(t.dataset.quick || ''); },
     quick: (t) => runAction(t.dataset.quick || ''),
@@ -608,7 +677,9 @@
     });
 
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && UI.hasLayers()) UI.closeLayer();
+      if (e.key !== 'Escape') return;
+      if (document.body.classList.contains('drawer-open')) { closeDrawer(); return; }
+      if (UI.hasLayers()) UI.closeLayer();
     });
 
     // Con edge-to-edge el campo enfocado fuera de una hoja debe quedar visible sobre el teclado
@@ -794,6 +865,7 @@
         try {
           CapApp.addListener('backButton', () => {
             if (document.getElementById('gate-root')) return;
+            if (document.body.classList.contains('drawer-open')) { closeDrawer(); return; }
             if (document.body.classList.contains('fab-open')) { closeFabMenu(); return; }
             if (UI.hasLayers()) { history.back(); return; }
             if (state.ui.tab !== 'inicio') { history.back(); return; }

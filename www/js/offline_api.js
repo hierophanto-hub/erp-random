@@ -352,7 +352,19 @@
   function getTaxesForYear(y) {
     const yk = yrKey(y);
     const list = (DB.impuestos_config_anual || []).filter((r) => Number(r.anio) === yk);
-    const src = list.length ? list : DB.impuestos_config || [];
+    let src;
+    if (list.length) {
+      src = list;
+    } else {
+      const emp = getEmp();
+      if (yk !== Number(emp.anio_fiscal)) {
+        const profs = buildTaxProfiles(yk);
+        const p = profs[emp.tipo_entidad];
+        src = p && p.taxes ? p.taxes : (DB.impuestos_config || []);
+      } else {
+        src = DB.impuestos_config || [];
+      }
+    }
     const out = {};
     for (const r of src) if (r.activo) out[r.codigo] = r;
     return out;
@@ -384,24 +396,37 @@
   }
 
   function getLandedBreakdown(sku) {
-    const rows = (DB.compras || [])
+    const buys = (DB.compras || [])
       .filter((c) => c.sku === sku)
-      .sort((a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : a.id - b.id));
-    if (!rows.length) {
+      .map((c) => ({ tipo: "BUY", fecha: c.fecha || "", id: Number(c.id || 0), qty: Number(c.cantidad || 0), buy: Number(c.costo_unitario || 0), fr: Number(c.flete_asignado || 0) }));
+    const sales = (DB.ventas || [])
+      .filter((v) => v.sku === sku)
+      .map((v) => ({ tipo: "SELL", fecha: v.fecha || "", id: Number(v.id || 0), qty: Number(v.cantidad || 0) }));
+    if (!buys.length) {
       return { avg_buy: 0, avg_freight: 0, landed: 0, last_buy: 0, last_freight: 0, last_landed: 0 };
     }
-    let qty = 0, sumBuy = 0, sumFr = 0;
-    for (const r of rows) {
-      const q = Number(r.cantidad || 0);
-      qty += q;
-      sumBuy += q * Number(r.costo_unitario || 0);
-      sumFr += q * Number(r.flete_asignado || 0);
+    const events = buys.concat(sales).sort((a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : (a.tipo === b.tipo ? a.id - b.id : (a.tipo === "BUY" ? -1 : 1))));
+    let stk = 0, valBuy = 0, valFr = 0;
+    for (const ev of events) {
+      if (ev.tipo === "BUY") {
+        if (stk <= 0) { stk = 0; valBuy = 0; valFr = 0; }
+        stk += ev.qty;
+        valBuy += ev.qty * ev.buy;
+        valFr += ev.qty * ev.fr;
+      } else {
+        if (stk <= 0) { stk = 0; valBuy = 0; valFr = 0; continue; }
+        const ratio = Math.min(1, ev.qty / stk);
+        valBuy *= (1 - ratio);
+        valFr *= (1 - ratio);
+        stk = Math.max(0, stk - ev.qty);
+        if (stk === 0) { valBuy = 0; valFr = 0; }
+      }
     }
-    const last = rows[rows.length - 1];
-    const lb = Number(last.costo_unitario || 0);
-    const lf = Number(last.flete_asignado || 0);
-    const ab = qty > 0 ? sumBuy / qty : 0;
-    const af = qty > 0 ? sumFr / qty : 0;
+    const sortedBuys = buys.sort((a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : a.id - b.id));
+    const last = sortedBuys[sortedBuys.length - 1];
+    const lb = last.buy, lf = last.fr;
+    const ab = stk > 0 ? valBuy / stk : lb;
+    const af = stk > 0 ? valFr / stk : lf;
     return {
       avg_buy: ab,
       avg_freight: af,
@@ -462,7 +487,8 @@
     const segSocial = nomina * rate("SEG_SOCIAL");
     const u = act.UTILIDADES;
     let impUtil = 0;
-    const baseUtil = Math.max(0, utilOp + Number(gastosNoDed || 0));
+    const deduciblesFiscales = impVentas + territorial + fuerzaTrab + segSocial;
+    const baseUtil = Math.max(0, utilOp + Number(gastosNoDed || 0) - deduciblesFiscales);
     if (u) {
       if (u.base_calculo === "VENTAS_EXENTO") {
         let meses = 12;
@@ -478,7 +504,13 @@
         impUtil = baseUtil * (Number(u.tasa_pct || 0) / 100);
       }
     }
-    const cess = emp.tipo_entidad.startsWith("TCP") ? Number(emp.base_cess || 0) * 0.20 * 12 : 0;
+    let mesesCess = 12;
+    if (start && end) {
+      const d1 = new Date(start + "T00:00:00"), d2 = new Date(end + "T00:00:00");
+      const diffDays = Math.max(1, Math.round((d2 - d1) / 86400000) + 1);
+      mesesCess = Math.min(12, Math.max(diffDays / 30.4375, 1 / 30.4375));
+    }
+    const cess = emp.tipo_entidad.startsWith("TCP") ? Number((Number(emp.base_cess || 0) * 0.20 * mesesCess).toFixed(2)) : 0;
     const total = impVentas + territorial + ingPersCuenta + fuerzaTrab + segSocial + impUtil + cess;
     return {
       ventas: impVentas,
@@ -504,7 +536,21 @@
     const gDoc = gs.filter((g) => g.documentado).reduce((s, g) => s + Number(g.monto || 0), 0);
     const gNoDed = gs.filter((g) => g.deducible === 0 || g.deducible === false).reduce((s, g) => s + Number(g.monto || 0), 0);
     const nomina = (DB.nominas || []).filter((n) => inRange(n.fecha_pago, start, end)).reduce((s, n) => s + Number(n.salario_bruto || 0), 0);
-    const utilOp = utilBruta - gTot;
+    const mermasCosto = (DB.ajustes_inventario || [])
+      .filter((a) => {
+        if (!inRange(a.fecha, start, end)) return false;
+        const delta = Number(a.delta != null ? a.delta : (a.cantidad || 0));
+        if (!(delta < 0)) return false;
+        const tipo = String(a.tipo || "").toUpperCase();
+        const motivo = String(a.motivo || "");
+        return tipo === "MERMA" || tipo === "ROTURA" || /merma|rotura|venci|p[eé]rdida/i.test(motivo);
+      })
+      .reduce((s, a) => {
+        const delta = Number(a.delta != null ? a.delta : (a.cantidad || 0));
+        const cu = Number(a.costo_unitario || 0) || getLandedBreakdown(a.sku).landed;
+        return s + Math.abs(delta) * cu;
+      }, 0);
+    const utilOp = utilBruta - gTot - mermasCosto;
     const taxes = calcTaxes(ventas, utilOp, nomina, start, end, gNoDed);
     const utilAntesImpUtil = utilBruta - gTot - (taxes.ventas + taxes.territorial + taxes.fuerza_trabajo + taxes.seg_social);
     const utilNeta = utilOp - taxes.total;
@@ -565,6 +611,7 @@
       movs.push({ fecha: f, concepto: `Venta: ${v.cliente || "Público"}`, tipo: "INGRESO", actividad_ncc2: "OPERACION", medio: m, monto: Number(v.cantidad) * Number(v.precio_unitario), es_onat: 0 });
     }
     for (const c of DB.compras || []) {
+      if (c.factura === "APERTURA") continue;
       if ((c.estado_pago || "Pagado") !== "Pagado") continue;
       const f = c.fecha_pago || c.fecha;
       const m = normMedio(c.medio_pago) || "BANCO_FISCAL";
@@ -583,10 +630,13 @@
       movs.push({ id: mc.id, fecha: mc.fecha, concepto: mc.concepto, tipo: mc.tipo, actividad_ncc2: mc.actividad_ncc2 || "OPERACION", medio: m, monto: Number(mc.monto), es_onat: mc.es_onat || 0, manual: true });
     }
 
+    const beforePeriod = start ? movs.filter((m) => m.fecha && m.fecha < start) : [];
+    const saldoPrevio = beforePeriod.reduce((s, m) => s + (m.tipo === "INGRESO" ? m.monto : -m.monto), 0);
+    const saldoInicialPeriodo = saldoInicial + saldoPrevio;
     const inPeriod = movs.filter((m) => inRange(m.fecha, start, end)).sort((a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0));
     const ingresos = inPeriod.filter((m) => m.tipo === "INGRESO").reduce((s, m) => s + m.monto, 0);
     const egresos = inPeriod.filter((m) => m.tipo === "EGRESO").reduce((s, m) => s + m.monto, 0);
-    const saldoFinal = saldoInicial + ingresos - egresos;
+    const saldoFinal = saldoInicialPeriodo + ingresos - egresos;
 
     const pf = periodFinancials(start, end);
     const reservaOnat = pf.por_pagar_onat;
@@ -601,7 +651,7 @@
     }
 
     return {
-      saldo_inicial: saldoInicial,
+      saldo_inicial: saldoInicialPeriodo,
       ingresos_totales: ingresos,
       egresos_totales: egresos,
       saldo_final: saldoFinal,
@@ -612,24 +662,38 @@
     };
   }
 
-  function calcNominaLine(bruto, tipoEntidad, periodicidad) {
+  function calcNominaLine(bruto, tipoEntidad, periodicidad, year) {
     const b = Math.max(0, Number(bruto || 0));
+    const emp = getEmp();
+    const yr = Number(year || emp.anio_fiscal || 2026);
     const factor = { Diario: 24, Semanal: 4.3333, Quincenal: 2, Mensual: 1 }[periodicidad] || 1;
     const eq = b * factor;
+    // Escala mensual IP salarios (exento 3,260 en 2026; 6,900 en 2027)
+    const ex = yr >= 2027 ? 6900 : 3260;
     let retMes = 0;
-    if (eq > 3260) retMes += (Math.min(eq, 9510) - 3260) * 0.03;
-    if (eq > 9510) retMes += (eq - 9510) * 0.05;
+    if (eq > ex) retMes += (Math.min(eq, 9510) - ex) * 0.03;
+    if (eq > 9510) retMes += (Math.min(eq, 15000) - 9510) * 0.05;
+    if (eq > 15000) retMes += (Math.min(eq, 25000) - 15000) * 0.075;
+    if (eq > 25000) retMes += (eq - 25000) * 0.10;
+    // Contribución especial a la Seguridad Social (trabajador, 5% hasta 15k y 10% exceso en MIPYME/CNA)
+    let cessTrabMes = 0;
+    if (tipoEntidad === "MIPYME" || tipoEntidad === "CNA") {
+      if (eq > 0) cessTrabMes += Math.min(eq, 15000) * 0.05;
+      if (eq > 15000) cessTrabMes += (eq - 15000) * 0.10;
+    }
     const ret = Number((retMes / factor).toFixed(2));
+    const cessTrab = Number((cessTrabMes / factor).toFixed(2));
     const ft = Number((b * 0.05).toFixed(2));
     const ss = tipoEntidad === "MIPYME" || tipoEntidad === "CNA" ? Number((b * 0.14).toFixed(2)) : 0;
     const vac = Number((b / 11).toFixed(2));
     return {
       salario_bruto: Number(b.toFixed(2)),
       retencion_ip: ret,
+      contrib_esp_ss: cessTrab,
       fuerza_trabajo: ft,
       seg_social: ss,
       prov_vacaciones: vac,
-      salario_neto: Number((b - ret).toFixed(2)),
+      salario_neto: Number((b - ret - cessTrab).toFixed(2)),
       costo_total_empleador: Number((b + ft + ss).toFixed(2)),
     };
   }
@@ -667,6 +731,35 @@
     const q = (k) => u.searchParams.get(k);
 
     // CONFIG
+    if (p === "/api/payroll/calc" && method === "GET") {
+      const emp = getEmp();
+      return jsonResp(calcNominaLine(q("salario_bruto"), emp.tipo_entidad, q("periodicidad") || "Mensual", q("year") || emp.anio_fiscal));
+    }
+    if (p === "/api/alerts" && method === "GET") {
+      recalcAllProducts();
+      const today = new Date();
+      const activeProds = (DB.productos || []).filter((x) => (x.activo ?? 1) === 1);
+      const reposicion = activeProds
+        .filter((x) => Number(x.stock_actual || 0) <= Number(x.stock_min || 0))
+        .sort((a, b) => (Number(a.stock_actual || 0) - Number(a.stock_min || 0)) - (Number(b.stock_actual || 0) - Number(b.stock_min || 0)))
+        .slice(0, 8)
+        .map((x) => ({ sku: x.sku, nombre: x.nombre, stock_actual: Number(x.stock_actual || 0), stock_minimo: Number(x.stock_min || 0) }));
+      const baja_rotacion = activeProds
+        .filter((x) => Number(x.stock_actual || 0) > 0 && (Number(x.rotacion_anual || 0) === 0 || Number(x.dias_inventario || 0) > 60))
+        .sort((a, b) => Number(b.dias_inventario || 9999) - Number(a.dias_inventario || 9999))
+        .slice(0, 8)
+        .map((x) => ({ sku: x.sku, nombre: x.nombre, stock_actual: Number(x.stock_actual || 0), dias_inventario: Number(x.dias_inventario || 0), rotacion_anual: Number(x.rotacion_anual || 0) }));
+      const por_cobrar = (DB.ventas || [])
+        .filter((v) => v.estado_pago === "Pendiente")
+        .map((v) => {
+          const d = new Date((v.fecha || todayIso()) + "T00:00:00");
+          const dias = Math.max(0, Math.floor((today - d) / 86400000));
+          return { id: v.id, fecha: v.fecha, cliente: v.cliente || "Sin nombre", monto: Number((Number(v.cantidad || 0) * Number(v.precio_unitario || 0)).toFixed(2)), dias };
+        })
+        .sort((a, b) => b.dias - a.dias)
+        .slice(0, 8);
+      return jsonResp({ reposicion, baja_rotacion, por_cobrar });
+    }
     if (p === "/api/config" && method === "GET") return jsonResp(getConfig());
     if (p.startsWith("/api/config/profile/") && method === "POST") {
       const k = decodeURIComponent(p.split("/").pop());
@@ -806,7 +899,7 @@
       if (st > 0 && ci <= 0) return errResp("Para stock inicial mayor que 0 debes indicar un costo inicial positivo.");
       DB.productos.push({ sku, nombre: body.nombre, categoria: body.categoria || "General", unidad: body.unidad || "Unidad", precio_sugerido: Number(body.precio_sugerido || 0), stock_actual: st, stock_min: Number(body.stock_min || 0), costo_promedio: ci, rotacion_anual: 0, dias_inventario: 0, activo: 1 });
       if (st > 0) {
-        DB.compras.push({ id: nextId(DB.compras), fecha: todayIso(), factura: "APERTURA", sku, cantidad: st, costo_unitario: ci, flete_asignado: 0, flete_criterio: "VALOR", estado_pago: "Pagado", medio_pago: "BANCO_FISCAL", fecha_pago: todayIso(), documentado: 1 });
+        DB.compras.push({ id: nextId(DB.compras), fecha: todayIso(), factura: "APERTURA", sku, cantidad: st, costo_unitario: ci, flete_asignado: 0, flete_criterio: "VALOR", estado_pago: "Apertura", medio_pago: "APERTURA", fecha_pago: todayIso(), documentado: 1 });
       }
       recalcAllProducts();
       saveDB();
@@ -1130,7 +1223,21 @@
       const emp = getEmp();
       const act = getTaxesForYear(emp.anio_fiscal);
       const tasaVentasPct = ["VENTAS", "TERRITORIAL", "ING_PERS_CUENTA"].reduce((s, k) => s + (act[k] ? Number(act[k].tasa_pct || 0) : 0), 0);
-      return jsonResp({ producto: prod, avg_buy: lc.avg_buy, avg_freight: lc.avg_freight, overhead_unit: 0, tasa_ventas_pct: tasaVentasPct });
+      const yr = emp.anio_fiscal || new Date().getFullYear();
+      const sYr = `${yr}-01-01`, eYr = `${yr}-12-31`;
+      const gTotYr = (DB.gastos || []).filter((g) => inRange(g.fecha, sYr, eYr)).reduce((s, g) => s + Number(g.monto || 0), 0);
+      const uTotYr = (DB.ventas || []).filter((v) => inRange(v.fecha, sYr, eYr)).reduce((s, v) => s + Number(v.cantidad || 0), 0);
+      const overheadUnit = uTotYr > 0 ? Number((gTotYr / uTotYr).toFixed(2)) : 0;
+      return jsonResp({
+        producto: prod,
+        avg_buy: lc.avg_buy,
+        avg_freight: lc.avg_freight,
+        last_buy: lc.last_buy,
+        last_freight: lc.last_freight,
+        last_landed: lc.last_landed,
+        overhead_unit: overheadUnit,
+        tasa_ventas_pct: tasaVentasPct,
+      });
     }
     if (p === "/api/cost-sheet/save" && method === "POST") {
       const prod = findProduct(String(body.sku || "")) || findProduct(String(body.sku || ""), { allowInactive: true });
@@ -1264,10 +1371,10 @@
         return { ...n, trabajador_nombre: w.nombre || "—", cargo: w.cargo || "", municipio: w.municipio || "", ci_nit: w.ci_nit || "" };
       }).sort((a, b) => (a.fecha_pago < b.fecha_pago ? 1 : a.fecha_pago > b.fecha_pago ? -1 : b.id - a.id));
       const sum = (k) => Number(rows.reduce((t, r) => t + Number(r[k] || 0), 0).toFixed(2));
-      const ret = sum("retencion_ip"), ft = sum("fuerza_trabajo"), ss = sum("seg_social");
+      const ret = sum("retencion_ip"), cess = sum("contrib_esp_ss"), ft = sum("fuerza_trabajo"), ss = sum("seg_social");
       return jsonResp({
         payments: rows,
-        resumen: { salario_bruto: sum("salario_bruto"), retencion_ip: ret, fuerza_trabajo: ft, seg_social: ss, prov_vacaciones: sum("prov_vacaciones"), salario_neto: sum("salario_neto"), costo_total_empleador: sum("costo_total_empleador"), onat_nomina: Number((ret + ft + ss).toFixed(2)) },
+        resumen: { salario_bruto: sum("salario_bruto"), retencion_ip: ret, contrib_esp_ss: cess, fuerza_trabajo: ft, seg_social: ss, prov_vacaciones: sum("prov_vacaciones"), salario_neto: sum("salario_neto"), costo_total_empleador: sum("costo_total_empleador"), onat_nomina: Number((ret + cess + ft + ss).toFixed(2)) },
       });
     }
     if (p === "/api/payroll/payments" && method === "POST") {
@@ -1275,7 +1382,7 @@
       if (!fp) return errResp("Fecha inválida");
       const w = (DB.trabajadores || []).find((x) => Number(x.id) === Number(body.trabajador_id));
       if (!w) return errResp("Trabajador no encontrado", 404);
-      const calc = calcNominaLine(body.salario_bruto, getEmp().tipo_entidad, body.periodicidad || w.periodicidad);
+      const calc = calcNominaLine(body.salario_bruto, getEmp().tipo_entidad, body.periodicidad || w.periodicidad, Number(String(fp).slice(0, 4)) || getEmp().anio_fiscal);
       const mp = normMedio(body.medio_pago) || w.medio_pago || "EFECTIVO";
       const gid = nextId(DB.gastos);
       DB.gastos.push({ id: gid, fecha: fp, categoria: "Nómina", tipo: "Fijo", monto: calc.salario_bruto, descripcion: `Nómina: ${w.nombre}${body.periodo ? " (" + body.periodo + ")" : ""}`, documentado: 1, deducible: 1, medio_pago: mp });
@@ -1338,7 +1445,7 @@
         escala_dividendos: ESCALA_DIVIDENDOS,
         dj01: pickRealOpts("dj01", { ingresos_brutos: Number(pf.ventas.toFixed(2)), devoluciones: 0, impuesto_ventas: impV, costo_venta: Number(pf.costo_ventas.toFixed(2)), gastos_deducibles: Number(gDed.toFixed(2)), gastos_no_deducibles: Number(gNoDed.toFixed(2)), otros_tributos_ded: Number((terr + nFt + nSs).toFixed(2)), tasa_utilidades_pct: emp.tipo_entidad === "CNA" ? 25 : yrRule.utilidades_mipyme, pagos_a_cuenta: 0, bonif_pronto_pago: false, bonif_electronico: false }),
         dj08: pickRealOpts("dj08", { ingresos_brutos: Number(pf.ventas.toFixed(2)), gastos_justificados: Number(gDoc.toFixed(2)), gastos_no_justificados: Number(gNoDoc.toFixed(2)), tributos_pagados: Number((impV + nFt).toFixed(2)), pagos_a_cuenta: Number((pf.ventas * 0.05).toFixed(2)), retenciones: 0, usar_regla_80_20: true, bonif_pronto_pago: false, bonif_electronico: false }),
-        socios: pickRealOpts("socios", { dividendos_brutos: Number(Math.max(0, pf.util_neta).toFixed(2)), cess_pagada: Number((Number(emp.base_cess || 0) * 0.20 * 12).toFixed(2)), retencion_anticipada: Number((Math.max(0, pf.util_neta) * 0.05).toFixed(2)), bonif_pronto_pago: false, bonif_electronico: false }),
+        socios: pickRealOpts("socios", { dividendos_brutos: Number(Math.max(0, pf.util_neta).toFixed(2)), cess_pagada: Number(pf.taxes.cess.toFixed(2)), retencion_anticipada: Number((Math.max(0, pf.util_neta) * 0.05).toFixed(2)), bonif_pronto_pago: false, bonif_electronico: false }),
         referencia: { nomina_bruta: Number(nBruta.toFixed(2)), nomina_ft: Number(nFt.toFixed(2)), nomina_ss: Number(nSs.toFixed(2)), pagos_onat_caja: Number(onat.toFixed(2)), utilidad_neta_erp: Number(pf.util_neta.toFixed(2)) },
         trabajadores: trabs,
       });
@@ -1496,6 +1603,12 @@
   }
 
   window.ERP_BACKUP = {
+    getLastBackupTs: function () {
+      const m = readBackupMeta();
+      if (!m.lastExportAt) return 0;
+      const t = new Date(m.lastExportAt).getTime();
+      return isFinite(t) && t > 0 ? t : 0;
+    },
     exportJson: async function () {
       const data = JSON.stringify(DB, null, 2);
       const filename = `erp_cuba_menta_respaldo_${todayIso()}.json`;

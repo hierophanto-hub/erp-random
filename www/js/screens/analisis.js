@@ -419,7 +419,8 @@
     const cs = await api(`/api/cost-sheet/${encodeURIComponent(state.costSheetSku)}?base=${encodeURIComponent(state.costSheetBase)}&manual_cost=${encodeURIComponent(state.costSheetManualCost)}&include_var=${state.costSheetIncludeVar}`);
     if (token !== App.token) return;
 
-    const landed = Number(cs.landed != null ? cs.landed : Number(cs.avg_buy || 0) + Number(cs.avg_freight || 0));
+    const pppLanded = Number(cs.landed != null ? cs.landed : Number(cs.avg_buy || 0) + Number(cs.avg_freight || 0));
+    const landed = (state.costSheetUseRepl && Number(cs.last_landed || 0) > 0) ? Number(cs.last_landed) : pppLanded;
     const overhead = Number(cs.overhead_unit || 0);
     const tasa = Number(cs.tasa_ventas_pct || 0);
     const margenMax = Number(cs.margen_max_legal != null ? cs.margen_max_legal : ((state.config && state.config.margen_max_legal) || 30));
@@ -456,6 +457,11 @@
             <div style="display:flex;align-items:center;min-height:52px">${UI.badge('Resolución 210/2026 · MEF', 'blue', 'scale')}</div>
           </div>`}
         </div>
+        ${(Number(cs.last_landed || 0) > pppLanded) ? `<div style="margin-top:10px">${UI.badge('Reposición > PPP · Inflación', 'amber', 'trending-up')}</div>` : ''}
+        ${(Number(cs.last_landed || 0) > 0) ? `<div class="form-note" style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <span><b>PPP contable:</b> ${fmt(pppLanded)} · <b>Costo reposición:</b> ${fmt(cs.last_landed)}${cs.overhead_unit > 0 ? ` · <b>Gasto/u.:</b> ${fmt(cs.overhead_unit)}` : ''}</span>
+          <button type="button" class="seg-pill" id="cs-use-repl" style="min-height:30px;padding:4px 10px;font-size:11.5px">${state.costSheetUseRepl ? 'Usando reposición (ver PPP)' : 'Usar reposición'}</button>
+        </div>` : ''}
         <label class="switch-row" style="margin-top:6px">
           <span class="switch-text"><span class="t">Incluir gastos variables</span><span class="d">Además de los gastos fijos, suma los variables al prorrateo</span></span>
           <span class="switch"><input id="cs-var" type="checkbox" ${state.costSheetIncludeVar ? 'checked' : ''} /><span class="track"></span></span>
@@ -501,8 +507,10 @@
     const saveBtn = root.querySelector('#cs-save-btn');
 
     prodSel.addEventListener('change', () => { state.costSheetSku = prodSel.value; App.render(); });
-    baseSel.addEventListener('change', () => { state.costSheetBase = baseSel.value; App.render(); });
+    if (baseSel) baseSel.addEventListener('change', () => { state.costSheetBase = baseSel.value; App.render(); });
     if (manualInp) manualInp.addEventListener('change', () => { state.costSheetManualCost = Number(manualInp.value) || 1; App.render(); });
+    const replBtn = root.querySelector('#cs-use-repl');
+    if (replBtn) replBtn.addEventListener('click', () => { state.costSheetUseRepl = !state.costSheetUseRepl; App.render(); });
     varChk.addEventListener('change', () => { state.costSheetIncludeVar = varChk.checked; App.render(); });
 
     const recalc = () => {

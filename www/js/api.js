@@ -52,6 +52,7 @@
     costSheetBase: 'PROM_3M',
     costSheetManualCost: 1000000,
     costSheetIncludeVar: true,
+    costSheetUseRepl: false,
     costSheetIncludeLabor: false,
     costSheetLabor: 0,
     costSheetMargin: 28,

@@ -5,18 +5,28 @@
   const PAY = { tab: 'payments', workers: [], payments: [], tipoEntidad: 'MIPYME', limiteTcp: null };
   window.PAY = PAY;
 
-  function payCalcPreview(bruto, tipoEntidad, periodicidad) {
+  function payCalcPreview(bruto, tipoEntidad, periodicidad, year) {
     const b = Math.max(0, Number(bruto) || 0);
+    const yr = Number(year || (state.config && state.config.anio_fiscal) || 2026);
     const factor = { Diario: 24, Semanal: 4.3333, Quincenal: 2, Mensual: 1 }[periodicidad] || 1;
     const equiv = b * factor;
+    const ex = yr >= 2027 ? 6900 : 3260;
     let retMes = 0;
-    if (equiv > 3260) retMes += (Math.min(equiv, 9510) - 3260) * 0.03;
-    if (equiv > 9510) retMes += (equiv - 9510) * 0.05;
-    const ret = retMes / factor;
-    const ft = b * 0.05;
-    const ss = (tipoEntidad === 'MIPYME' || tipoEntidad === 'CNA') ? b * 0.14 : 0;
-    const vac = b / 11;
-    return { bruto: b, ret, ft, ss, vac, neto: b - ret, costoEmp: b + ft + ss };
+    if (equiv > ex) retMes += (Math.min(equiv, 9510) - ex) * 0.03;
+    if (equiv > 9510) retMes += (Math.min(equiv, 15000) - 9510) * 0.05;
+    if (equiv > 15000) retMes += (Math.min(equiv, 25000) - 15000) * 0.075;
+    if (equiv > 25000) retMes += (equiv - 25000) * 0.10;
+    let cessMes = 0;
+    if (tipoEntidad === 'MIPYME' || tipoEntidad === 'CNA') {
+      if (equiv > 0) cessMes += Math.min(equiv, 15000) * 0.05;
+      if (equiv > 15000) cessMes += (equiv - 15000) * 0.10;
+    }
+    const ret = Number((retMes / factor).toFixed(2));
+    const cess = Number((cessMes / factor).toFixed(2));
+    const ft = Number((b * 0.05).toFixed(2));
+    const ss = (tipoEntidad === 'MIPYME' || tipoEntidad === 'CNA') ? Number((b * 0.14).toFixed(2)) : 0;
+    const vac = Number((b / 11).toFixed(2));
+    return { bruto: b, ret, cess, ft, ss, vac, neto: Number((b - ret - cess).toFixed(2)), costoEmp: Number((b + ft + ss).toFixed(2)) };
   }
 
   function workerSearch(w) {
@@ -74,6 +84,7 @@
       <div class="mini-grid">
         <div class="mini"><div class="l">Salario bruto</div><div class="v num">${fmt(p.salario_bruto)}</div></div>
         <div class="mini"><div class="l">Retención IP (trabajador)</div><div class="v num t-amber">${fmt(p.retencion_ip)}</div></div>
+        <div class="mini"><div class="l">Contrib. especial SS (trabajador)</div><div class="v num t-amber">${fmt(p.contrib_esp_ss || 0)}</div></div>
         <div class="mini"><div class="l">Aportes ONAT (FT 5% + SS)</div><div class="v num t-rose">${fmt(onat)}</div></div>
         <div class="mini"><div class="l">Costo total empleador</div><div class="v num">${fmt(p.costo_total_empleador)}</div></div>
       </div>
@@ -107,7 +118,7 @@
       <div class="kpi-grid">
         ${UI.kpi({ label: 'Trabajadores activos', value: `${PAY.workers.length}${PAY.limiteTcp ? ' / ' + PAY.limiteTcp : ''}`, sub: PAY.limiteTcp ? 'Límite legal TCP: máx. 3' : `Régimen ${PAY.tipoEntidad}`, icon: 'users', tone: 'blue' })}
         ${UI.kpi({ label: 'Nómina bruta del periodo', value: `${money(r.salario_bruto || 0)}<small>CUP</small>`, sub: `${PAY.payments.length} pagos registrados`, icon: 'banknote', tone: 'green' })}
-        ${UI.kpi({ label: 'Retención IP (trabajador)', value: `${money(r.retencion_ip || 0)}<small>CUP</small>`, sub: 'Escala 0% ≤ 3.260 · 3% · 5%', icon: 'scissors', tone: 'amber' })}
+        ${UI.kpi({ label: 'Retención IP (trabajador)', value: `${money(r.retencion_ip || 0)}<small>CUP</small>`, sub: 'Escala progresiva 2026/2027', icon: 'scissors', tone: 'amber' })}
         ${UI.kpi({ label: 'ONAT nómina total', value: `${money(r.onat_nomina || 0)}<small>CUP</small>`, sub: `FT 5%: ${fmtShort(r.fuerza_trabajo || 0)} · SS ${seguroPct}: ${fmtShort(r.seg_social || 0)}`, icon: 'landmark', tone: 'rose' })}
       </div>
 
@@ -290,13 +301,15 @@
       <button type="submit" form="payroll-form" class="btn btn-primary">${ic('check')} Registrar pago</button>`;
     const s = UI.sheet({ title: 'Registrar pago de nómina', sub: 'Cálculo automático de retenciones y aportes', body, footer });
     const $ = (n) => s.el.querySelector('#' + n);
-    const wid = $('pf-wid'), bruto = $('pf-bruto'), per = $('pf-per'), med = $('pf-med'), prev = $('pf-preview');
+    const wid = $('pf-wid'), bruto = $('pf-bruto'), per = $('pf-per'), med = $('pf-med'), prev = $('pf-preview'), fecha = $('pf-fecha');
     const sync = () => {
       const b = Number(bruto.value) || 0;
-      const c = payCalcPreview(b, PAY.tipoEntidad, per.value);
+      const year = Number(String($('pf-fecha').value || '').slice(0, 4)) || (state.config && state.config.anio_fiscal) || curYear();
+      const c = payCalcPreview(b, PAY.tipoEntidad, per.value, year);
       const ssLbl = (PAY.tipoEntidad === 'MIPYME' || PAY.tipoEntidad === 'CNA') ? 'Seguridad social (14%)' : 'Seguridad social (0% TCP)';
       prev.innerHTML = `
         <div class="preview-row"><span class="k">Retención IP del trabajador</span><span class="v num t-amber">-${fmt(c.ret)}</span></div>
+        <div class="preview-row"><span class="k">Contribución especial SS (trabajador)</span><span class="v num t-amber">-${fmt(c.cess)}</span></div>
         <div class="preview-row"><span class="k">Neto a entregar</span><span class="v num t-green">${fmt(c.neto)}</span></div>
         <div class="preview-row"><span class="k">Fuerza de trabajo (5%)</span><span class="v num">${fmt(c.ft)}</span></div>
         <div class="preview-row"><span class="k">${ssLbl}</span><span class="v num">${fmt(c.ss)}</span></div>
@@ -310,6 +323,7 @@
     });
     bruto.addEventListener('input', sync);
     per.addEventListener('change', sync);
+    if (fecha) fecha.addEventListener('change', sync);
     sync();
   }
 

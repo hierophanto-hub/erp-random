@@ -182,7 +182,7 @@
         <div class="form-note" style="margin-top:10px"><b>Vaciar operaciones</b> borra ventas, compras, gastos, nóminas, movimientos de caja y escenarios DJ; conserva productos (con stock en 0), clientes, trabajadores y la configuración fiscal. <b>Borrar todo</b> elimina además productos, clientes y trabajadores, y deja los saldos iniciales en 0.</div>
       </div>
 
-      <div class="card tight">
+      <div class="card tight" id="backup-card" data-backup-section>
         <div class="row-flex">
           <span class="row-ic violet">${ic('database-backup')}</span>
           <div class="grow">

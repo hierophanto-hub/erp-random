@@ -3,7 +3,7 @@
   'use strict';
 
   async function render(el, token) {
-    const d = await api(`/api/dashboard?${periodQuery()}`);
+    const [d, al] = await Promise.all([api(`/api/dashboard?${periodQuery()}`), api('/api/alerts').catch(() => ({ reposicion: [], baja_rotacion: [], por_cobrar: [] }))]);
     if (token !== App.token) return;
 
     const umbral = (state.config && state.config.umbral_doc_gastos) || 80;
@@ -12,10 +12,42 @@
     const eqAlcanzable = Number(d.pto_eq) > 0;
     const ticket = d.num_ventas > 0 ? d.ventas / d.num_ventas : 0;
     const low = Array.isArray(d.low_stock) ? d.low_stock : [];
+
+    const alRep = Array.isArray(al && al.reposicion) ? al.reposicion : [];
+    const alSlow = Array.isArray(al && al.baja_rotacion) ? al.baja_rotacion : [];
+    const alCob = Array.isArray(al && al.por_cobrar) ? al.por_cobrar : [];
+    const totalAlerts = alRep.length + alSlow.length + alCob.length;
+    const alertsCard = totalAlerts ? `<div class="card tight">
+      <div class="card-head">
+        <div>
+          <div class="card-title">Alertas operativas</div>
+          <div class="card-sub">Reposición, baja rotación y cobros más antiguos</div>
+        </div>
+        ${UI.badge(`${totalAlerts}`, 'amber', 'bell')}
+      </div>
+      <div class="stack" style="gap:10px;margin-top:8px">
+        ${alRep.length ? `<div>
+          <div class="muted" style="font-size:11.5px;font-weight:700;margin-bottom:4px">REPONER (${alRep.length})</div>
+          ${alRep.slice(0, 3).map((x) => `<div class="row-flex between" style="padding:4px 0;font-size:13px"><span>${esc(x.nombre)}</span><span class="num t-amber fw7">${x.stock_actual} / mín ${x.stock_minimo}</span></div>`).join('')}
+        </div>` : ''}
+        ${alSlow.length ? `<div>
+          <div class="muted" style="font-size:11.5px;font-weight:700;margin-bottom:4px">BAJA ROTACIÓN (${alSlow.length})</div>
+          ${alSlow.slice(0, 3).map((x) => `<div class="row-flex between" style="padding:4px 0;font-size:13px"><span>${esc(x.nombre)}</span><span class="num muted">${x.rotacion_anual === 0 ? 'Sin salidas' : `${Math.round(x.dias_inventario)} d inv.`}</span></div>`).join('')}
+        </div>` : ''}
+        ${alCob.length ? `<div>
+          <div class="muted" style="font-size:11.5px;font-weight:700;margin-bottom:4px">POR COBRAR MÁS ANTIGUO (${alCob.length})</div>
+          ${alCob.slice(0, 3).map((x) => `<div class="row-flex between" style="padding:4px 0;font-size:13px"><span>${esc(x.cliente)}</span><span class="num t-rose fw7">${fmt(x.monto)} · ${x.dias} d</span></div>`).join('')}
+        </div>` : ''}
+      </div>
+    </div>` : '';
+
     const trend = Array.isArray(d.trend) ? d.trend : [];
     const taxTotal = Number(d.taxes && d.taxes.total) || 0;
     const taxUtil = Number(d.taxes && d.taxes.utilidades) || 0;
     const fitHero = UI.fitClass(money(d.efectivo_total), 13, 16);
+    const lastBk = window.ERP_BACKUP && window.ERP_BACKUP.getLastBackupTs ? window.ERP_BACKUP.getLastBackupTs() : 0;
+    const daysSinceBk = lastBk ? Math.floor((Date.now() - lastBk) / 86400000) : 999;
+    const showBkRemind = Number(d.num_ventas || 0) > 0 && daysSinceBk >= 7;
 
     el.innerHTML = `<div class="screen">
       <button type="button" class="hero" data-action="go" data-tab="finanzas" data-sub="cashflow" aria-label="Ver flujo de caja">
@@ -40,6 +72,11 @@
       ${low.length ? `<button type="button" class="alert rose" data-action="go" data-tab="inventario" data-sub="inventory">
         ${ic('alert-triangle')}
         <div class="alert-body"><b>Stock crítico (${low.length}):</b> ${esc(low.slice(0, 4).map((p) => `${p.nombre} (${p.stock_actual}/${p.stock_min})`).join(', '))}${low.length > 4 ? '…' : ''}</div>
+      </button>` : ''}
+
+      ${showBkRemind ? `<button type="button" class="alert amber" data-action="go" data-tab="fiscal" data-sub="config">
+        ${ic('database-backup')}
+        <div class="alert-body"><b>Recordatorio de respaldo:</b> ${lastBk ? `Hace ${daysSinceBk} días` : 'Aún no has exportado'} una copia de tus datos. Toca para respaldar.</div>
       </button>` : ''}
 
       <div class="kpi-grid">
@@ -71,6 +108,8 @@
           </div>
         </div>
       </div>
+
+
 
       <div class="card">
         <div class="row-flex between">
@@ -105,6 +144,7 @@
             <p>No hay gastos registrados ni impuestos calculados para este periodo.</p>
           </div>`}
       </div>
+    ${alertsCard}
     </div>`;
 
     if (token !== App.token) return;
@@ -170,7 +210,7 @@
   Screens.dashboard = {
     title: 'Inicio',
     period: true,
-    fab: { label: 'Nuevo registro', icon: 'plus', action: 'quick-menu', only: true },
+    fab: { label: 'Nueva venta', icon: 'plus', action: 'new-sale' },
     render,
   };
 })();

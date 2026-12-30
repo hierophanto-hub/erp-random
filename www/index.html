@@ -32,6 +32,7 @@
     <header id="top-stack">
       <div class="appbar">
         <div class="appbar-top">
+          <button class="icon-btn menu-btn" type="button" data-action="drawer-open" aria-label="Abrir menú"><i data-lucide="menu"></i></button>
           <div class="appbar-titles">
             <div class="brand-line" id="appbar-tab">ERP Cuba Menta</div>
             <h1 class="page-title" id="page-title">Inicio</h1>
@@ -76,6 +77,39 @@
 
     <nav id="tabbar" class="tabbar" aria-label="Navegación principal"></nav>
 
+    <!-- Menú lateral ☰ para secciones ocasionales -->
+    <div id="drawer-backdrop" class="drawer-backdrop" data-action="drawer-close" aria-hidden="true"></div>
+    <aside id="side-drawer" class="side-drawer" aria-label="Menú principal" aria-hidden="true">
+      <div class="drawer-head">
+        <div class="drawer-brand">
+          <div class="drawer-logo">M</div>
+          <div>
+            <div class="drawer-title">ERP Cuba Menta</div>
+            <div class="drawer-sub">Menú ☰</div>
+          </div>
+        </div>
+        <button class="icon-btn" type="button" data-action="drawer-close" aria-label="Cerrar menú"><i data-lucide="x"></i></button>
+      </div>
+      <nav class="drawer-nav">
+        <button type="button" class="drawer-item" data-action="drawer-go" data-tab="clientes" data-sub="crm">
+          <i data-lucide="users"></i><span>Clientes</span>
+        </button>
+        <button type="button" class="drawer-item" data-action="drawer-go" data-tab="nomina" data-sub="payroll">
+          <i data-lucide="id-card"></i><span>Nómina</span>
+        </button>
+        <button type="button" class="drawer-item" data-action="drawer-go" data-tab="negocio" data-sub="config">
+          <i data-lucide="settings"></i><span>Mi negocio y régimen</span>
+        </button>
+        <button type="button" class="drawer-item" data-action="drawer-backup">
+          <i data-lucide="download"></i><span>Respaldo</span>
+        </button>
+        <div class="drawer-sep"></div>
+        <button type="button" class="drawer-item" data-action="drawer-go" data-tab="ayuda" data-sub="glossary">
+          <i data-lucide="help-circle"></i><span>Ayuda y glosario</span>
+        </button>
+      </nav>
+    </aside>
+
     <div id="layer-root"></div>
     <div id="toast-root" class="toast-root" aria-live="assertive"></div>
   </div>
@@ -87,6 +121,7 @@
   <script src="js/api.js"></script>
   <script src="js/ui.js"></script>
   <script src="js/screens/inicio.js"></script>
+  <script src="js/screens/movimientos.js"></script>
   <script src="js/screens/ventas.js"></script>
   <script src="js/screens/crm.js"></script>
   <script src="js/screens/rentabilidad.js"></script>
