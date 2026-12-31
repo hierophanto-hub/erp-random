@@ -191,8 +191,7 @@ body.hdr-collapsed #top-stack {
 .appbar {
   max-width: 720px;
   margin: 0 auto;
-  padding: calc(var(--sat) + 10px) calc(16px + var(--sar)) 0 calc(16px + var(--sal));
-  transition: padding-top var(--hdr-dur) var(--ease-glass);
+  padding: calc(var(--sat) + 8px) calc(16px + var(--sar)) 0 calc(16px + var(--sal));
 }
 
 .appbar-top {
@@ -202,7 +201,8 @@ body.hdr-collapsed #top-stack {
   gap: 8px;
   min-height: 44px;
   padding-bottom: 6px;
-  transition: min-height var(--hdr-dur) var(--ease-glass), padding-bottom var(--hdr-dur) var(--ease-glass);
+  transform-origin: top center;
+  transition: transform var(--hdr-dur) var(--ease-glass), opacity 0.24s ease;
 }
 .appbar-titles { flex: 1; min-width: 0; }
 .brand-line {
@@ -215,7 +215,7 @@ body.hdr-collapsed #top-stack {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  transition: font-size var(--hdr-dur) var(--ease-glass), letter-spacing var(--hdr-dur) var(--ease-glass), opacity 0.28s ease;
+  transition: opacity 0.22s ease, transform var(--hdr-dur) var(--ease-glass);
 }
 .page-title {
   font-size: 21px;
@@ -226,7 +226,8 @@ body.hdr-collapsed #top-stack {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  transition: font-size var(--hdr-dur) var(--ease-glass), letter-spacing var(--hdr-dur) var(--ease-glass);
+  transform-origin: left center;
+  transition: transform var(--hdr-dur) var(--ease-glass), opacity 0.22s ease;
 }
 .appbar-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex: none; min-width: 0; }
 .icon-btn {
@@ -240,11 +241,8 @@ body.hdr-collapsed #top-stack {
   color: var(--text-2);
   box-shadow: 0 2px 10px rgba(15, 27, 23, 0.06), inset 0 1px 0 var(--glass-highlight);
   transition:
-    width var(--hdr-dur) var(--ease-glass),
-    height var(--hdr-dur) var(--ease-glass),
-    border-radius var(--hdr-dur) var(--ease-glass),
-    background-color 0.25s ease,
-    color 0.25s ease,
+    background-color 0.22s ease,
+    color 0.22s ease,
     transform 0.16s var(--ease-spring);
   flex: none;
 }
@@ -267,29 +265,13 @@ body.hdr-collapsed #top-stack {
   white-space: nowrap;
   max-width: 122px;
   flex: none;
-  transition:
-    min-height var(--hdr-dur) var(--ease-glass),
-    padding var(--hdr-dur) var(--ease-glass),
-    font-size var(--hdr-dur) var(--ease-glass),
-    transform 0.16s var(--ease-spring);
+  transition: transform 0.18s var(--ease-spring), opacity 0.22s ease;
 }
 .period-pill:active { transform: scale(0.95); }
 .period-pill > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .period-pill svg { width: 14px; height: 14px; }
 .period-pill .chev { width: 12px; height: 12px; opacity: 0.7; }
 
-.appbar-sub {
-  display: grid;
-  grid-template-rows: 1fr;
-  opacity: 1;
-  transform: translateY(0);
-  transition:
-    grid-template-rows var(--hdr-dur) var(--ease-glass),
-    opacity 0.26s ease,
-    transform var(--hdr-dur) var(--ease-glass);
-  will-change: grid-template-rows, opacity, transform;
-}
-.appbar-sub-inner { overflow: hidden; min-height: 0; }
 .subtabs {
   display: flex;
   gap: 6px;
@@ -321,18 +303,14 @@ body.hdr-collapsed #top-stack {
   color: var(--on-primary);
   box-shadow: 0 5px 14px rgba(18, 164, 124, 0.26);
 }
-body.hdr-collapsed .appbar { padding-top: calc(var(--sat) + 6px); }
-body.hdr-collapsed .appbar-top { min-height: 38px; padding-bottom: 8px; }
-body.hdr-collapsed .appbar-sub {
-  grid-template-rows: 0fr;
-  opacity: 0;
-  transform: translateY(-8px);
-  pointer-events: none;
+/* Header sticky de altura fija: al hacer scroll solo aparece borde y sombra, cero reflow o re-blur */
+.subtabs-wrap {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 6px calc(16px + var(--sar)) 0 calc(16px + var(--sal));
 }
-body.hdr-collapsed .page-title { font-size: 18.5px; letter-spacing: -0.01em; }
-body.hdr-collapsed .brand-line { font-size: 9.5px; letter-spacing: 0.07em; }
-body.hdr-collapsed .icon-btn { width: 36px; height: 36px; border-radius: 12px; }
-body.hdr-collapsed .period-pill { min-height: 32px; padding: 4px 9px; font-size: 11.5px; }
+.subtabs-wrap:has(#subtabs:empty) { display: none; }
+.subtabs-wrap .subtabs { padding: 2px 0 4px; }
 .seg-pill .count {
   font-size: 11px;
   font-weight: 700;

@@ -849,6 +849,7 @@
         const emp = getEmp();
         emp.saldo_inicial_caja = 0;
         emp.saldo_inicial_banco = 0;
+        emp.base_cess = 0;
       } else {
         for (const cli of DB.clientes || []) {
           cli.total_compras = 0;

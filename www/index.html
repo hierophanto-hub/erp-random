@@ -43,13 +43,13 @@
             <button class="icon-btn" type="button" data-action="refresh" aria-label="Actualizar datos"><i data-lucide="refresh-cw"></i></button>
           </div>
         </div>
-        <div class="appbar-sub">
-          <div class="appbar-sub-inner">
-            <div class="subtabs noscroll" id="subtabs"></div>
-          </div>
-        </div>
       </div>
     </header>
+
+    <!-- Subpestañas fuera del header sticky para scroll nativo a 60/120 Hz sin re-blur -->
+    <div class="subtabs-wrap">
+      <div class="subtabs noscroll" id="subtabs"></div>
+    </div>
 
     <main id="view" tabindex="-1" aria-live="polite"></main>
 
