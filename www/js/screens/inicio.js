@@ -55,7 +55,7 @@
           <span class="hero-label">Efectivo disponible</span>
           <span class="hero-icon">${ic('wallet')}</span>
         </div>
-        <div class="hero-value num${fitHero}">${money(d.efectivo_total)}<small>CUP</small></div>
+        <div class="hero-value num${fitHero}" data-countup="${Number(d.efectivo_total || 0)}">${money(d.efectivo_total)}<small>CUP</small></div>
         <div class="hero-text">Caja + banco · toca para ver el flujo</div>
         <div class="hero-chips">
           <div class="hero-chip">
@@ -204,6 +204,24 @@
           },
         },
       });
+    }
+
+    // Micro-animación CountUp ligera en el saldo principal (solo transform/texto, rAF)
+    const cuEl = el.querySelector('[data-countup]');
+    if (cuEl && !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) {
+      const target = Number(cuEl.dataset.countup || 0);
+      if (isFinite(target) && Math.abs(target) > 0.01) {
+        const t0 = performance.now();
+        const dur = 420;
+        const step = (now) => {
+          if (token !== App.token || !cuEl.isConnected) return;
+          const p = Math.min(1, (now - t0) / dur);
+          const eased = 1 - Math.pow(1 - p, 3);
+          cuEl.innerHTML = `${money(target * eased)}<small>CUP</small>`;
+          if (p < 1) requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      }
     }
   }
 

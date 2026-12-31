@@ -440,24 +440,13 @@
             ${prods.map((p) => `<option value="${esc(p.sku)}" ${p.sku === state.costSheetSku ? 'selected' : ''}>${esc(p.sku)} — ${esc(p.nombre)}</option>`).join('')}
           </select>
         </div>
-        <div class="form-grid" style="margin-top:12px">
-          <div class="field">
-            <label for="cs-base">Base de gastos</label>
-            <select class="select" id="cs-base">
-              <option value="PROM_3M" ${state.costSheetBase === 'PROM_3M' ? 'selected' : ''}>Promedio 3 meses</option>
-              <option value="MES_ACTUAL" ${state.costSheetBase === 'MES_ACTUAL' ? 'selected' : ''}>Mes actual</option>
-              <option value="MANUAL" ${state.costSheetBase === 'MANUAL' ? 'selected' : ''}>Manual</option>
-            </select>
+        <div class="row-flex between wrap" style="margin-top:12px;gap:8px">
+          <div>
+            <div class="muted" style="font-size:11.5px">Referencia normativa</div>
+            <div style="margin-top:4px">${UI.badge('Resolución 210/2026 · MEF', 'blue', 'scale')}</div>
           </div>
-          ${state.costSheetBase === 'MANUAL' ? `<div class="field">
-            <label for="cs-manual">Costo de ventas mensual esperado</label>
-            <div class="input-row"><input id="cs-manual" type="number" inputmode="decimal" min="1" step="1000" value="${Number(state.costSheetManualCost) || 0}" /><span class="suffix">CUP</span></div>
-          </div>` : `<div class="field">
-            <label>Referencia normativa</label>
-            <div style="display:flex;align-items:center;min-height:52px">${UI.badge('Resolución 210/2026 · MEF', 'blue', 'scale')}</div>
-          </div>`}
+          ${(Number(cs.last_landed || 0) > pppLanded) ? `<div>${UI.badge('Reposición > PPP · Inflación', 'amber', 'trending-up')}</div>` : ''}
         </div>
-        ${(Number(cs.last_landed || 0) > pppLanded) ? `<div style="margin-top:10px">${UI.badge('Reposición > PPP · Inflación', 'amber', 'trending-up')}</div>` : ''}
         ${(Number(cs.last_landed || 0) > 0) ? `<div class="form-note" style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
           <span><b>PPP contable:</b> ${fmt(pppLanded)} · <b>Costo reposición:</b> ${fmt(cs.last_landed)}${cs.overhead_unit > 0 ? ` · <b>Gasto/u.:</b> ${fmt(cs.overhead_unit)}` : ''}</span>
           <button type="button" class="seg-pill" id="cs-use-repl" style="min-height:30px;padding:4px 10px;font-size:11.5px">${state.costSheetUseRepl ? 'Usando reposición (ver PPP)' : 'Usar reposición'}</button>
@@ -500,15 +489,11 @@
 
     const root = el;
     const prodSel = root.querySelector('#cs-prod');
-    const baseSel = root.querySelector('#cs-base');
-    const manualInp = root.querySelector('#cs-manual');
     const varChk = root.querySelector('#cs-var');
     const range = root.querySelector('#cs-range');
     const saveBtn = root.querySelector('#cs-save-btn');
 
     prodSel.addEventListener('change', () => { state.costSheetSku = prodSel.value; App.render(); });
-    if (baseSel) baseSel.addEventListener('change', () => { state.costSheetBase = baseSel.value; App.render(); });
-    if (manualInp) manualInp.addEventListener('change', () => { state.costSheetManualCost = Number(manualInp.value) || 1; App.render(); });
     const replBtn = root.querySelector('#cs-use-repl');
     if (replBtn) replBtn.addEventListener('click', () => { state.costSheetUseRepl = !state.costSheetUseRepl; App.render(); });
     varChk.addEventListener('change', () => { state.costSheetIncludeVar = varChk.checked; App.render(); });

@@ -2378,17 +2378,23 @@ body.drawer-open .drawer-backdrop {
   width: min(300px, 84vw);
   z-index: 71;
   background: var(--surface);
-  border-right: 1px solid var(--border);
-  box-shadow: 12px 0 36px rgba(15, 27, 23, 0.16);
+  border-right: 1px solid transparent;
+  box-shadow: none;
+  visibility: hidden;
+  pointer-events: none;
   padding: calc(var(--sat) + 16px) 14px calc(var(--sab) + 16px);
   display: flex;
   flex-direction: column;
   gap: 16px;
-  transform: translateX(-105%);
-  transition: transform 0.28s var(--ease-glass);
+  transform: translateX(-100%);
+  transition: transform 0.26s var(--ease-glass), visibility 0.26s linear;
   will-change: transform;
 }
 body.drawer-open .side-drawer {
+  visibility: visible;
+  pointer-events: auto;
+  border-right-color: var(--border);
+  box-shadow: 12px 0 36px rgba(15, 27, 23, 0.18);
   transform: translateX(0);
 }
 .drawer-head {
@@ -2519,4 +2525,34 @@ body.drawer-open { overflow: hidden; }
 @media (max-width: 439px) {
   .segmented button { padding: 8px 8px; font-size: 12.5px; }
   .segmented button svg { width: 15px; height: 15px; }
+}
+
+/* ============================ Micro-animaciones GPU (ligeras, 60Hz) ============================ */
+@keyframes rbFadeUp {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.screen > .card,
+.screen > .hero,
+.screen > .kpi-grid > .kpi {
+  animation: rbFadeUp 0.28s var(--ease-glass) both;
+}
+.screen > :nth-child(2) { animation-delay: 0.03s; }
+.screen > :nth-child(3) { animation-delay: 0.06s; }
+.screen > :nth-child(4) { animation-delay: 0.09s; }
+.screen > :nth-child(5) { animation-delay: 0.12s; }
+.screen > .kpi-grid > :nth-child(2) { animation-delay: 0.03s; }
+.screen > .kpi-grid > :nth-child(3) { animation-delay: 0.05s; }
+.screen > .kpi-grid > :nth-child(4) { animation-delay: 0.07s; }
+.mv-chip:active,
+.seg-pill:active,
+.drawer-item:active {
+  transform: scale(0.96);
+}
+@media (prefers-reduced-motion: reduce) {
+  .screen > .card,
+  .screen > .hero,
+  .screen > .kpi-grid > .kpi {
+    animation: none !important;
+  }
 }
